@@ -8,7 +8,7 @@ A Spicetify extension that creates a **floating Picture-in-Picture lyrics window
 
 - **Floating Window** - Opens lyrics in a separate always-on-top window
 - **Synced Lyrics** - Automatically highlights and scrolls to the current line
-- **Bilingual Highlight** - If NetEase lyrics include translations, Chinese/English lines are shown together and highlighted in sync
+- **Bilingual Highlight** - When a provider returns translations (QQ Music, NetEase), the translated line is shown under the original and both are highlighted in sync. Official Spotify lyrics are backfilled with translations from those providers in the background.
 - **Playback Controls** - Previous, Play/Pause, Next, Shuffle, Repeat buttons
 - **Like Button** - Save songs to your Liked Songs directly from the miniplayer
 - **Shuffle Button** - Toggle shuffle mode
@@ -118,12 +118,12 @@ All preferences are saved and persist between sessions.
 The extension first tries Spotify's native lyrics endpoints. If those fail, it will automatically query third-party providers:
 
 1. **LRCLib** (`https://lrclib.net/api`) - open database, sends `Access-Control-Allow-Origin: *`
-2. **More Lyrics API** (`https://lyrics.kamiloo13.me/api`)
+2. **More Lyrics** (`https://lyrics.kamiloo13.me/api`) - the lyrics server the more-lyrics extension talks to
 3. **QQ Music API** (`https://api.vkeys.cn/v2/music/tencent`)
 4. **NetEase API** (`https://api.vkeys.cn/v2/music/netease`)
 5. **QQ Music API (oiapi.net)** (`https://oiapi.net/api/QQMusicLyric`)
 
-All providers run in parallel and the first synced match wins, so one slow or blocked source cannot hold up the rest. More Lyrics is behind Cloudflare and may answer with a challenge on some networks; that only makes it lose its turn.
+All providers run in parallel, so one slow or blocked source cannot hold up the rest. A synced result that also carries translations wins immediately; a plain synced result settles after a short 1.2 s grace window so a bilingual provider can still answer; otherwise the best candidate that arrived is used. More Lyrics is behind Cloudflare and may answer with a challenge on some networks; that only makes it lose its turn.
 
 ### Why LRC.cx and NetEase Official are not queried
 

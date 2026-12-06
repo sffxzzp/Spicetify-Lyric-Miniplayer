@@ -4,8 +4,11 @@
 (async function LyricsOverlay() {
     const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
-    // Wait for Spicetify to be fully loaded
-    while (!Spicetify?.Player?.data || !Spicetify?.Platform || !Spicetify?.CosmosAsync) {
+    // Wait for Spicetify to be fully loaded.
+    // `Player.data` only exists once a track has been played, so waiting for it
+    // kept the extension from ever starting on a fresh client. The PiP UI waits
+    // for track data on its own once the window is opened.
+    while (!Spicetify?.Player || !Spicetify?.Platform || !Spicetify?.CosmosAsync) {
         await sleep(100);
     }
 
@@ -15,8 +18,10 @@
         pipHeight: 360,
         updateInterval: 100,
         fetchTimeoutMs: 8000,
+        // Every official lookup below shares this one budget, so a hanging method
+        // cannot starve the third-party providers of their turn.
+        officialBudgetMs: 4500,
         providerTimeoutMs: 6000,
-        fallbackDeadlineMs: 9000,
         lyricsLoadTimeoutMs: 20000,
         lyricsRetryDelayMs: 1200,
         providerGraceMs: 1200,
@@ -2307,10 +2312,19 @@
                 };
             };
 
+            // Methods 1-5 are all official attempts and share one budget: once it
+            // runs out, whatever is left is skipped and the providers get their turn.
+            const officialDeadline = Date.now() + CONFIG.officialBudgetMs;
+            const budgeted = (fn) => {
+                const left = officialDeadline - Date.now();
+                if (left <= 250) return Promise.resolve(null);
+                return withTimeout(Promise.resolve().then(fn), left);
+            };
+
             // Method 1: Spotify's own request builder (handles auth + token refresh).
             // CosmosAsync can no longer reach https URLs on Spotify 1.3+ ("Resolver not found").
             try {
-                const res = await withTimeout(
+                const res = await budgeted(() =>
                     Spicetify.Platform?.RequestBuilder?.build?.()
                         ?.withHost(colorLyricsHost)
                         ?.withPath(`/track/${encodeURIComponent(trackId)}`)
@@ -2330,7 +2344,7 @@
             try {
                 const token = Spicetify.Platform.AuthorizationAPI?.getState?.().token?.accessToken;
                 if (token) {
-                    const res = await withTimeout(fetch(
+                    const res = await budgeted(() => fetch(
                         `${colorLyricsHost}/track/${trackId}?format=json&vocalRemoval=false&market=from_token`,
                         {
                             headers: {
@@ -2358,7 +2372,7 @@
 
             // Method 3: CosmosAsync, for older Spotify versions
             try {
-                const official = parseColorLyrics(await withTimeout(
+                const official = parseColorLyrics(await budgeted(() =>
                     Spicetify.CosmosAsync.get(
                         `${colorLyricsHost}/track/${trackId}?format=json&market=from_token`
                     )
@@ -2369,7 +2383,7 @@
             // Method 4: Platform Lyrics API
             if (Spicetify.Platform?.Lyrics) {
                 try {
-                    const lyrics = await withTimeout(Spicetify.Platform.Lyrics.getLyrics(trackUri));
+                    const lyrics = await budgeted(() => Spicetify.Platform.Lyrics.getLyrics(trackUri));
                     if (lyrics?.lines) {
                         return {
                             synced: true,
@@ -2384,8 +2398,10 @@
 
             // Method 5: Legacy endpoint
             try {
-                const altResponse = await Spicetify.CosmosAsync.get(
-                    `wg://lyrics/v1/track/${trackId}?format=json&market=from_token`
+                const altResponse = await budgeted(() =>
+                    Spicetify.CosmosAsync.get(
+                        `wg://lyrics/v1/track/${trackId}?format=json&market=from_token`
+                    )
                 );
                 if (altResponse?.lines) {
                     return {
@@ -3563,14 +3579,8 @@
             trackLine.dataset.loading = 'false';
         }
 
-        // Update play button
-        updatePipPlayButton();
-
-        // Update volume
+        // Volume is not refreshed by the update loop, so update it here.
         updatePipVolume();
-
-        // Update progress
-        updatePipProgress();
 
         // Check if track changed
         if (track.uri !== currentTrackUri) {
@@ -3939,7 +3949,7 @@
             lyricsAbortController = controller;
             const hardStop = setTimeout(
                 () => controller.abort(),
-                CONFIG.fetchTimeoutMs + CONFIG.fallbackDeadlineMs + 3000
+                CONFIG.officialBudgetMs + CONFIG.providerTimeoutMs * 2 + 3000
             );
             try {
                 lyrics = await fetchLyrics(uri, trackMeta, controller.signal);

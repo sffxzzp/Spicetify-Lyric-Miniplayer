@@ -15,7 +15,14 @@
         pipHeight: 360,
         updateInterval: 100,
         fetchTimeoutMs: 8000,
+        providerTimeoutMs: 6000,
+        fallbackDeadlineMs: 9000,
         lyricsLoadTimeoutMs: 20000,
+        lyricsRetryDelayMs: 1200,
+        providerGraceMs: 1200,
+        maxLyricsRetries: 2,
+        lyricsCacheLimit: 40,
+        lyricsCacheTtlMs: 30 * 60 * 1000,
         defaultFontSize: 14,
         maxFontSize: 28,
         minFontSize: 10,
@@ -600,6 +607,11 @@
     let spinnerLastTime = 0;
     let initialScrollPending = false;
     let lyricsRequestId = 0;
+    let lyricsAbortController = null;
+    let lyricsLoadStartedAt = 0;
+    let lyricsRetryCount = 0;
+    let lyricsRetryTimer = null;
+    const lyricsCache = new Map();
     let currentLyricsFilteredLines = [];
     let currentLyricElements = [];
     let lastActiveLyricIndex = -1;
@@ -1784,11 +1796,17 @@
     }
 
     // ==================== LYRICS FETCHING ====================
+    // Only providers that answer with a valid Access-Control-Allow-Origin are
+    // used. LRC.cx (api.lrc.cx) and NetEase Official (music.163.com) were
+    // removed: neither sends a CORS header on any endpoint (lrc.cx answers
+    // OPTIONS with 405 too), so every request only produced a CORS error in the
+    // console and stalled the chain before the next provider was tried.
+    // More Lyrics sits behind Cloudflare, which may answer with a challenge on
+    // some networks, so it is kept but never blocks the other providers.
     const FALLBACK_LYRICS_APIS = {
-        lrcCxBase: 'https://api.lrc.cx/api/v1/lyrics',
         moreLyricsBase: 'https://lyrics.kamiloo13.me/api',
+        lrclibBase: 'https://lrclib.net/api',
         vkeysBase: 'https://api.vkeys.cn',
-        neteaseOfficialBase: 'https://music.163.com/api',
         qq1Base: 'https://oiapi.net/api/QQMusicLyric',
     };
 
@@ -1810,11 +1828,14 @@
         let hasTime = false;
         const timeTag = /\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]/g;
         const metaTag = /^\s*\[(ti|ar|al|by|offset):/i;
+        // LRC.cx and similar sources emit structural tags such as [Verse] /
+        // [Chorus] on their own lines; those are not lyric text.
+        const sectionTag = /^\s*\[(?:verse|chorus|bridge|intro|outro|pre-chorus|post-chorus|hook|refrain|interlude|instrumental|spoken|reprise)\b[^\]]*\]\s*$/i;
 
         for (const rawLine of lrcText.split(/\r?\n/)) {
             const line = rawLine.trim();
             if (!line) continue;
-            if (metaTag.test(line)) continue;
+            if (metaTag.test(line) || sectionTag.test(line)) continue;
 
             const matches = [...line.matchAll(timeTag)];
             const text = line.replace(timeTag, '').trim();
@@ -1859,6 +1880,11 @@
         };
     }
 
+    // Placeholder "translations" such as "//" or "…" should not be rendered.
+    function hasTranslationText(text) {
+        return typeof text === 'string' && /[\p{L}\p{N}]/u.test(text);
+    }
+
     function mergeBilingualLyrics(baseLyrics, translationLyrics) {
         if (!baseLyrics?.lines?.length || !translationLyrics?.lines?.length) return baseLyrics;
         if (!translationLyrics.synced) return baseLyrics;
@@ -1883,11 +1909,57 @@
                 }
             }
 
-            if (translation) merged.push({ ...line, translation });
-            else merged.push(line);
+            if (hasTranslationText(translation) && translation.trim() !== (line.text || '').trim()) {
+                merged.push({ ...line, translation });
+            } else {
+                merged.push(line);
+            }
         }
 
         return { ...baseLyrics, lines: merged };
+    }
+
+    function yieldToUi() {
+        return new Promise(resolve => {
+            if (typeof requestAnimationFrame === 'function') {
+                requestAnimationFrame(() => setTimeout(resolve, 0));
+            } else {
+                setTimeout(resolve, 0);
+            }
+        });
+    }
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs, externalSignal = null) {
+        const controller = new AbortController();
+        const { signal: _signal, ...rest } = options || {};
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        const propagateAbort = () => controller.abort();
+        if (externalSignal) {
+            if (externalSignal.aborted) controller.abort();
+            else externalSignal.addEventListener('abort', propagateAbort, { once: true });
+        }
+        try {
+            return await fetch(url, { ...rest, signal: controller.signal });
+        } finally {
+            clearTimeout(timer);
+            if (externalSignal) externalSignal.removeEventListener('abort', propagateAbort);
+        }
+    }
+
+    async function withTimeout(promise, timeoutMs = CONFIG.fetchTimeoutMs) {
+        let timer;
+        try {
+            return await Promise.race([
+                promise,
+                new Promise(resolve => {
+                    timer = setTimeout(() => resolve(null), timeoutMs);
+                })
+            ]);
+        } catch (e) {
+            return null;
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
     }
 
     function mapMoreLyricsResult(data) {
@@ -1908,82 +1980,7 @@
         };
     }
 
-    function yieldToUi() {
-        return new Promise(resolve => {
-            if (typeof requestAnimationFrame === 'function') {
-                requestAnimationFrame(() => setTimeout(resolve, 0));
-            } else {
-                setTimeout(resolve, 0);
-            }
-        });
-    }
-
-    async function fetchWithTimeout(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
-        const controller = new AbortController();
-        const { signal: _signal, ...rest } = options || {};
-        const timer = setTimeout(() => controller.abort(), timeoutMs);
-        try {
-            return await fetch(url, { ...rest, signal: controller.signal });
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-
-    async function withTimeout(promise, timeoutMs = CONFIG.fetchTimeoutMs) {
-        let timer;
-        try {
-            return await Promise.race([
-                promise,
-                new Promise(resolve => {
-                    timer = setTimeout(() => resolve(null), timeoutMs);
-                })
-            ]);
-        } catch (e) {
-            return null;
-        } finally {
-            if (timer) clearTimeout(timer);
-        }
-    }
-
-    async function fetchLrcCxLyrics(meta) {
-        if (!meta || (!meta.title && !meta.artist && !meta.album)) return null;
-
-        const params = new URLSearchParams();
-        if (meta.title) params.set('title', meta.title);
-        if (meta.album) params.set('album', meta.album);
-        if (meta.artist) params.set('artist', meta.artist);
-        const query = params.toString();
-        if (!query) return null;
-
-        try {
-            const advanceUrl = `${FALLBACK_LYRICS_APIS.lrcCxBase}/advance?${query}`;
-            const advanceResp = await fetchWithTimeout(advanceUrl);
-            if (advanceResp.ok) {
-                const data = await advanceResp.json();
-                if (Array.isArray(data)) {
-                    const itemWithLyrics = data.find(item => item?.lyrics && typeof item.lyrics === 'string');
-                    if (itemWithLyrics) {
-                        const parsed = parseLrcToLyrics(itemWithLyrics.lyrics);
-                        if (parsed) return parsed;
-                    }
-                }
-            }
-        } catch (e) {}
-
-        try {
-            const singleUrl = `${FALLBACK_LYRICS_APIS.lrcCxBase}/single?${query}`;
-            const singleResp = await fetchWithTimeout(singleUrl);
-            if (singleResp.ok) {
-                const text = await singleResp.text();
-                const parsed = parseLrcToLyrics(text);
-                if (parsed) return parsed;
-            }
-        } catch (e) {}
-
-        return null;
-    }
-
-    async function fetchMoreLyrics(meta) {
+    async function fetchMoreLyrics(meta, signal) {
         if (!meta || (!meta.title && !meta.artist)) return null;
 
         const params = new URLSearchParams();
@@ -1997,16 +1994,88 @@
 
         try {
             const url = `${FALLBACK_LYRICS_APIS.moreLyricsBase}/get?${query}`;
-            const resp = await fetchWithTimeout(url, { headers: { 'Accept': 'application/json' } });
+            const resp = await fetchWithTimeout(
+                url,
+                { headers: { Accept: 'application/json' } },
+                CONFIG.providerTimeoutMs,
+                signal
+            );
             if (!resp.ok) return null;
-            const data = await resp.json();
-            return mapMoreLyricsResult(data);
+            const contentType = resp.headers.get('content-type') || '';
+            if (!contentType.includes('application/json')) return null;
+            return mapMoreLyricsResult(await resp.json());
         } catch (e) {
             return null;
         }
     }
 
-    async function fetchVkeysQqLyrics(meta) {
+    // LRCLib is a public, CORS-enabled database of synced LRC lyrics.
+    async function fetchLrclibLyrics(meta, signal) {
+        if (!meta?.title) return null;
+
+        const toLyrics = (data) => {
+            if (!data || data.instrumental === true) return null;
+            const synced = parseLrcToLyrics(data.syncedLyrics);
+            if (synced) return synced;
+            const plain = typeof data.plainLyrics === 'string' ? data.plainLyrics.trim() : '';
+            if (!plain) return null;
+            const lines = plain
+                .split(/\r?\n/)
+                .map(text => text.trim())
+                .filter(Boolean)
+                .map(text => ({ startTime: 0, text }));
+            return lines.length ? { synced: false, lines } : null;
+        };
+
+        try {
+            const params = new URLSearchParams();
+            params.set('track_name', meta.title);
+            if (meta.artist) params.set('artist_name', meta.artist);
+            if (meta.album) params.set('album_name', meta.album);
+            if (meta.durationMs) params.set('duration', String(Math.round(meta.durationMs / 1000)));
+
+            const exactUrl = `${FALLBACK_LYRICS_APIS.lrclibBase}/get?${params.toString()}`;
+            const exactResp = await fetchWithTimeout(exactUrl, {}, CONFIG.providerTimeoutMs, signal);
+            if (exactResp.ok) {
+                const exact = toLyrics(await exactResp.json());
+                if (exact) return exact;
+            }
+
+            if (!meta.artist) return null;
+
+            const searchParams = new URLSearchParams();
+            searchParams.set('track_name', meta.title);
+            searchParams.set('artist_name', meta.artist);
+            const searchResp = await fetchWithTimeout(
+                `${FALLBACK_LYRICS_APIS.lrclibBase}/search?${searchParams.toString()}`,
+                {},
+                CONFIG.providerTimeoutMs,
+                signal
+            );
+            if (!searchResp.ok) return null;
+            const list = await searchResp.json();
+            if (!Array.isArray(list) || !list.length) return null;
+
+            const candidates = list.filter(
+                item => item && item.instrumental !== true && (item.syncedLyrics || item.plainLyrics)
+            );
+            if (!candidates.length) return null;
+
+            const target = meta.durationMs ? meta.durationMs / 1000 : null;
+            const closeBy = item => target === null || Math.abs((item.duration || 0) - target) <= 3;
+            const best =
+                candidates.find(item => item.syncedLyrics && closeBy(item)) ||
+                candidates.find(item => item.syncedLyrics) ||
+                candidates.find(closeBy) ||
+                candidates[0];
+
+            return toLyrics(best);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    async function fetchVkeysQqLyrics(meta, signal) {
         if (!meta?.title) return null;
 
         const searchParams = new URLSearchParams();
@@ -2016,7 +2085,7 @@
 
         try {
             const searchUrl = `${FALLBACK_LYRICS_APIS.vkeysBase}/v2/music/tencent/search/song?${searchParams.toString()}`;
-            const searchResp = await fetchWithTimeout(searchUrl);
+            const searchResp = await fetchWithTimeout(searchUrl, {}, CONFIG.providerTimeoutMs, signal);
             if (!searchResp.ok) return null;
             const searchJson = await searchResp.json();
             const list = Array.isArray(searchJson?.data) ? searchJson.data : [];
@@ -2032,17 +2101,19 @@
             if (!lyricParams.toString()) return null;
 
             const lyricUrl = `${FALLBACK_LYRICS_APIS.vkeysBase}/v2/music/tencent/lyric?${lyricParams.toString()}`;
-            const lyricResp = await fetchWithTimeout(lyricUrl);
+            const lyricResp = await fetchWithTimeout(lyricUrl, {}, CONFIG.providerTimeoutMs, signal);
             if (!lyricResp.ok) return null;
             const lyricJson = await lyricResp.json();
-            const lrc = lyricJson?.data?.lrc;
-            return parseLrcToLyrics(lrc);
+            const data = lyricJson?.data;
+            const mainLyrics = parseLrcToLyrics(data?.lrc);
+            if (!mainLyrics) return null;
+            return mergeBilingualLyrics(mainLyrics, parseLrcToLyrics(data?.trans));
         } catch (e) {
             return null;
         }
     }
 
-    async function fetchVkeysNeteaseLyrics(meta) {
+    async function fetchVkeysNeteaseLyrics(meta, signal) {
         if (!meta?.title) return null;
 
         const searchParams = new URLSearchParams();
@@ -2052,56 +2123,24 @@
 
         try {
             const searchUrl = `${FALLBACK_LYRICS_APIS.vkeysBase}/v2/music/netease?${searchParams.toString()}`;
-            const searchResp = await fetchWithTimeout(searchUrl);
+            const searchResp = await fetchWithTimeout(searchUrl, {}, CONFIG.providerTimeoutMs, signal);
             if (!searchResp.ok) return null;
             const searchJson = await searchResp.json();
-            const id = searchJson?.data?.id;
+            const list = Array.isArray(searchJson?.data) ? searchJson.data : [];
+            const pick = list.find(item => item?.id) || null;
+            const id = pick?.id ?? searchJson?.data?.id;
             if (!id) return null;
 
             const lyricUrl = `${FALLBACK_LYRICS_APIS.vkeysBase}/v2/music/netease/lyric?id=${encodeURIComponent(
                 id
             )}`;
-            const lyricResp = await fetchWithTimeout(lyricUrl);
+            const lyricResp = await fetchWithTimeout(lyricUrl, {}, CONFIG.providerTimeoutMs, signal);
             if (!lyricResp.ok) return null;
             const lyricJson = await lyricResp.json();
-            const lrc = lyricJson?.data?.lrc;
-            return parseLrcToLyrics(lrc);
-        } catch (e) {
-            return null;
-        }
-    }
-
-    async function fetchNeteaseOfficialLyrics(meta) {
-        if (!meta?.title) return null;
-
-        const keyword = meta.artist ? `${meta.title} ${meta.artist}` : meta.title;
-        const searchParams = new URLSearchParams();
-        searchParams.set('s', keyword);
-        searchParams.set('type', '1');
-        searchParams.set('offset', '0');
-        searchParams.set('limit', '5');
-
-        try {
-            const searchUrl = `${FALLBACK_LYRICS_APIS.neteaseOfficialBase}/search/get?${searchParams.toString()}`;
-            const searchResp = await fetchWithTimeout(searchUrl, { headers: { 'Accept': 'application/json' } });
-            if (!searchResp.ok) return null;
-            const searchJson = await searchResp.json();
-            const songs = searchJson?.result?.songs;
-            const pick = Array.isArray(songs) ? songs[0] : null;
-            const id = pick?.id;
-            if (!id) return null;
-
-            const lyricUrl = `${FALLBACK_LYRICS_APIS.neteaseOfficialBase}/song/lyric?os=pc&id=${encodeURIComponent(
-                id
-            )}&lv=-1&tv=-1`;
-            const lyricResp = await fetchWithTimeout(lyricUrl, { headers: { 'Accept': 'application/json' } });
-            if (!lyricResp.ok) return null;
-            const lyricJson = await lyricResp.json();
-            const lrc = lyricJson?.lrc?.lyric || lyricJson?.lrc;
-            const tlyric = lyricJson?.tlyric?.lyric || lyricJson?.tlyric;
-            const mainLyrics = parseLrcToLyrics(lrc);
-            const transLyrics = parseLrcToLyrics(tlyric);
-            return mergeBilingualLyrics(mainLyrics, transLyrics);
+            const data = lyricJson?.data;
+            const mainLyrics = parseLrcToLyrics(data?.lrc);
+            if (!mainLyrics) return null;
+            return mergeBilingualLyrics(mainLyrics, parseLrcToLyrics(data?.trans || data?.tlyric));
         } catch (e) {
             return null;
         }
@@ -2121,7 +2160,7 @@
         return null;
     }
 
-    async function fetchQq1Lyrics(meta) {
+    async function fetchQq1Lyrics(meta, signal) {
         if (!meta?.title) return null;
 
         const keyword = meta.artist ? `${meta.title} ${meta.artist}` : meta.title;
@@ -2135,7 +2174,7 @@
 
         try {
             const searchUrl = `${FALLBACK_LYRICS_APIS.qq1Base}?${searchParams.toString()}`;
-            const searchResp = await fetchWithTimeout(searchUrl);
+            const searchResp = await fetchWithTimeout(searchUrl, {}, CONFIG.providerTimeoutMs, signal);
             if (!searchResp.ok) return null;
             const searchJson = await searchResp.json();
 
@@ -2150,7 +2189,7 @@
                 lyricParams.set('type', 'json');
 
                 const lyricUrl = `${FALLBACK_LYRICS_APIS.qq1Base}?${lyricParams.toString()}`;
-                const lyricResp = await fetchWithTimeout(lyricUrl);
+                const lyricResp = await fetchWithTimeout(lyricUrl, {}, CONFIG.providerTimeoutMs, signal);
                 if (!lyricResp.ok) return null;
                 const lyricJson = await lyricResp.json();
                 const lrc = extractQq1Lyrics(lyricJson?.data);
@@ -2164,10 +2203,84 @@
         }
     }
 
-    async function fetchLyrics(trackUri, trackMeta = getTrackMetadata()) {
+    function scoreLyrics(lyrics) {
+        if (!lyrics?.lines?.length) return -1;
+        const syncedBonus = lyrics.synced ? 1000 : 0;
+        const translationBonus = lyrics.lines.some(line => line.translation) ? 500 : 0;
+        return syncedBonus + translationBonus + Math.min(lyrics.lines.length, 300);
+    }
+
+    function pickBestLyrics(candidates) {
+        let best = null;
+        let bestScore = 0;
+        for (const candidate of candidates) {
+            const score = scoreLyrics(candidate);
+            if (score > bestScore) {
+                bestScore = score;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    // Providers run in parallel. A synced answer that also carries translations
+    // wins at once; a plain synced answer settles after a short grace window so a
+    // bilingual provider still has a chance; otherwise the best of what arrived
+    // before the deadline is used.
+    function fetchFallbackLyrics(meta, signal) {
+        if (!meta?.title) return Promise.resolve(null);
+
+        const providers = [
+            fetchLrclibLyrics,
+            fetchMoreLyrics,
+            fetchVkeysQqLyrics,
+            fetchVkeysNeteaseLyrics,
+            fetchQq1Lyrics,
+        ];
+        const candidates = [];
+
+        return new Promise(resolve => {
+            let pending = providers.length;
+            let settled = false;
+            let graceTimer = null;
+
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                if (graceTimer) clearTimeout(graceTimer);
+                resolve(pickBestLyrics(candidates));
+            };
+
+            const startGrace = () => {
+                if (graceTimer) return;
+                graceTimer = setTimeout(finish, CONFIG.providerGraceMs);
+            };
+
+            providers.forEach(provider => {
+                Promise.resolve()
+                    .then(() => provider(meta, signal))
+                    .then(result => {
+                        if (settled || !result?.lines?.length) return;
+                        candidates.push(result);
+                        if (!result.synced || result.lines.length < 4) return;
+                        if (result.lines.some(line => line.translation)) finish();
+                        else startGrace();
+                    })
+                    .catch(() => {})
+                    .finally(() => {
+                        pending -= 1;
+                        if (pending === 0) finish();
+                    });
+            });
+        });
+    }
+
+    async function fetchLyrics(trackUri, trackMeta = getTrackMetadata(), signal = null) {
         try {
             const trackId = trackUri.split(':').pop();
-            
+
+            if (signal?.aborted) return null;
+
             // Method 1: Color Lyrics API
             try {
                 const response = await withTimeout(
@@ -2218,39 +2331,10 @@
                 }
             } catch (e) {}
 
-            const meta = trackMeta;
+            if (signal?.aborted) return null;
 
-            await yieldToUi();
-            // Method 4: More Lyrics API
-            const moreLyrics = await fetchMoreLyrics(meta);
-            if (moreLyrics?.lines?.length) return moreLyrics;
-
-            await yieldToUi();
-            // Method 5: LRC.cx API
-            const lrcCxLyrics = await fetchLrcCxLyrics(meta);
-            if (lrcCxLyrics?.lines?.length) return lrcCxLyrics;
-
-            await yieldToUi();
-            // Method 6: NetEase Official API
-            const neteaseOfficialLyrics = await fetchNeteaseOfficialLyrics(meta);
-            if (neteaseOfficialLyrics?.lines?.length) return neteaseOfficialLyrics;
-
-            await yieldToUi();
-            // Method 7: QQ Music (vkeys.cn)
-            const qqLyrics = await fetchVkeysQqLyrics(meta);
-            if (qqLyrics?.lines?.length) return qqLyrics;
-
-            await yieldToUi();
-            // Method 8: NetEase (vkeys.cn)
-            const neteaseLyrics = await fetchVkeysNeteaseLyrics(meta);
-            if (neteaseLyrics?.lines?.length) return neteaseLyrics;
-
-            await yieldToUi();
-            // Method 9: QQ Music (oiapi.net)
-            const qq1Lyrics = await fetchQq1Lyrics(meta);
-            if (qq1Lyrics?.lines?.length) return qq1Lyrics;
-
-            return null;
+            // Methods 4-6: third-party providers that allow cross-origin requests.
+            return await fetchFallbackLyrics(trackMeta, signal);
         } catch (error) {
             console.error('[Lyric Miniplayer] Error fetching lyrics:', error);
             return null;
@@ -2369,6 +2453,16 @@
         lastVolume = null;
         lastProgressSecond = null;
         lastProgressRatio = null;
+        lyricsRetryCount = 0;
+        lyricsLoadStartedAt = 0;
+        // Drop any animation frame left behind by a previous session so the new
+        // spinner is not stalled by a stale rAF handle.
+        spinnerActive = false;
+        spinnerLastTime = 0;
+        if (spinnerRafId) {
+            cancelAnimationFrame(spinnerRafId);
+            spinnerRafId = null;
+        }
 
         const doc = win.document;
         const currentVolume = Math.round((Spicetify.Player.getVolume() || 0) * 100);
@@ -2947,6 +3041,10 @@
             onClick(reloadMiniBtn, (e) => {
                 e.stopPropagation();
                 if (pipWindow && !pipWindow.closed) {
+                    abortLyricsLoad();
+                    clearLyricsRetry();
+                    lyricsRetryCount = 0;
+                    if (currentTrackUri) lyricsCache.delete(currentTrackUri);
                     pipUi = null;
                     setupPipWindow(pipWindow);
                 } else {
@@ -3334,6 +3432,8 @@
         // Handle window close
         win.addEventListener('pagehide', () => {
             if (sessionId !== pipSessionId) return;
+            abortLyricsLoad();
+            clearLyricsRetry();
             pipWindow = null;
             pipUi = null;
         });
@@ -3363,6 +3463,8 @@
 
     // ==================== PIP CONTENT UPDATES ====================
     function resetTrackDependentState() {
+        lyricsRetryCount = 0;
+        clearLyricsRetry();
         currentLyrics = null;
         currentLyricsFilteredLines = [];
         currentLyricElements = [];
@@ -3648,39 +3750,51 @@
         }
     }
 
-    async function loadLyrics(uri, trackMeta = getTrackMetadata()) {
+    function clearLyricsRetry() {
+        if (lyricsRetryTimer) {
+            clearTimeout(lyricsRetryTimer);
+            lyricsRetryTimer = null;
+        }
+    }
+
+    function abortLyricsLoad() {
+        lyricsLoadStartedAt = 0;
+        if (lyricsAbortController) {
+            lyricsAbortController.abort();
+            lyricsAbortController = null;
+        }
+    }
+
+    function readLyricsCache(uri) {
+        const entry = lyricsCache.get(uri);
+        if (!entry) return undefined;
+        if (Date.now() - entry.time > CONFIG.lyricsCacheTtlMs) {
+            lyricsCache.delete(uri);
+            return undefined;
+        }
+        return entry.lyrics;
+    }
+
+    function writeLyricsCache(uri, lyrics) {
+        if (!uri) return;
+        if (lyricsCache.size >= CONFIG.lyricsCacheLimit) {
+            const oldest = lyricsCache.keys().next().value;
+            if (oldest !== undefined) lyricsCache.delete(oldest);
+        }
+        lyricsCache.set(uri, { lyrics, time: Date.now() });
+    }
+
+    function renderLyrics(lyrics) {
         const ui = getPipUi();
         if (!ui || !ui.lyricsContainer) return;
 
-        const requestId = ++lyricsRequestId;
-
-        // Show loading
-        setLyricsStatus('loading');
-        await yieldToUi();
-
-        const timeoutId = requestId;
-        setTimeout(() => {
-            if (timeoutId !== lyricsRequestId) return;
-            if (lyricsStatus === 'loading') setLyricsStatus('no-lyrics');
-        }, CONFIG.lyricsLoadTimeoutMs);
-
-        // Fetch lyrics
-        const lyrics = await fetchLyrics(uri, trackMeta);
-        if (requestId !== lyricsRequestId) return;
         currentLyrics = lyrics;
-
-        if (!currentLyrics || !currentLyrics.lines?.length) {
-            setLyricsStatus('no-lyrics');
-            return;
-        }
-
-        currentLyricsFilteredLines = currentLyrics.lines.filter(line => line.text && line.text.trim());
+        currentLyricsFilteredLines = lyrics.lines.filter(line => line.text && line.text.trim());
         if (!currentLyricsFilteredLines.length) {
             setLyricsStatus('instrumental');
             return;
         }
 
-        // Render lyrics
         const lyricsHtml = currentLyricsFilteredLines
             .map((line, idx) =>
                 `<div class="lyric" role="listitem" data-time="${line.startTime}" data-idx="${idx}" style="font-size:${fontSize}px">${formatLyricHtml(line)}</div>`
@@ -3693,6 +3807,79 @@
         lastActiveLyricIndex = -1;
         initialScrollPending = true;
         updateCurrentLyric(true);
+    }
+
+    async function loadLyrics(uri, trackMeta = getTrackMetadata(), options = {}) {
+        const ui = getPipUi();
+        if (!ui || !ui.lyricsContainer) return;
+
+        const requestId = ++lyricsRequestId;
+
+        // Cancel whatever the previous request is still doing so two loads can
+        // never fight over the same container.
+        clearLyricsRetry();
+        abortLyricsLoad();
+
+        setLyricsStatus('loading');
+        lyricsLoadStartedAt = Date.now();
+        await yieldToUi();
+        if (requestId !== lyricsRequestId) return;
+
+        let lyrics = options.refresh ? undefined : readLyricsCache(uri);
+
+        if (lyrics === undefined) {
+            const controller = new AbortController();
+            lyricsAbortController = controller;
+            const hardStop = setTimeout(
+                () => controller.abort(),
+                CONFIG.fetchTimeoutMs + CONFIG.fallbackDeadlineMs + 3000
+            );
+            try {
+                lyrics = await fetchLyrics(uri, trackMeta, controller.signal);
+            } catch (e) {
+                lyrics = null;
+            } finally {
+                clearTimeout(hardStop);
+            }
+            if (requestId !== lyricsRequestId) return;
+            if (lyricsAbortController === controller) lyricsAbortController = null;
+            writeLyricsCache(uri, lyrics || null);
+        }
+
+        if (requestId !== lyricsRequestId) return;
+        lyricsLoadStartedAt = 0;
+
+        if (!lyrics || !lyrics.lines?.length) {
+            currentLyrics = null;
+            setLyricsStatus('no-lyrics');
+            return;
+        }
+
+        lyricsRetryCount = 0;
+        renderLyrics(lyrics);
+    }
+
+    // Watchdog: nothing may leave the spinner up forever. If a load has been
+    // running past the timeout, show a terminal state and retry from scratch a
+    // couple of times (this is what used to require closing the window).
+    function watchLyricsLoad() {
+        if (lyricsStatus !== 'loading' || !lyricsLoadStartedAt) return;
+        if (Date.now() - lyricsLoadStartedAt <= CONFIG.lyricsLoadTimeoutMs) return;
+
+        lyricsLoadStartedAt = 0;
+        setLyricsStatus('no-lyrics');
+
+        if (!currentTrackUri || lyricsRetryCount >= CONFIG.maxLyricsRetries) return;
+        lyricsRetryCount += 1;
+        const uri = currentTrackUri;
+        const delay = CONFIG.lyricsRetryDelayMs * lyricsRetryCount;
+        clearLyricsRetry();
+        lyricsRetryTimer = setTimeout(() => {
+            lyricsRetryTimer = null;
+            if (!getPipUi() || currentTrackUri !== uri) return;
+            if (currentLyrics?.lines?.length) return;
+            loadLyrics(uri, getTrackMetadata(), { refresh: true });
+        }, delay);
     }
 
     function updateCurrentLyric(forceScroll = false, overrideTimeMs = null) {
@@ -3769,6 +3956,7 @@
                 return;
             }
             
+            watchLyricsLoad();
             updatePipContent();
             updateCurrentLyric();
             updatePipPlayButton();

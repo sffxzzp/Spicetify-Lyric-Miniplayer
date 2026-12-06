@@ -111,20 +111,26 @@ All preferences are saved and persist between sessions.
 ### Lyrics not showing?
 - Some tracks don't have lyrics available on Spotify
 - Lyrics are a Spotify feature (availability varies by region)
-- If Spotify lyrics fail, the extension falls back to external providers (More Lyrics API, LRC.cx, NetEase Official, QQ Music, NetEase, QQ Music (oiapi))
+- If Spotify lyrics fail, the extension falls back to external providers (LRCLib, More Lyrics, QQ Music, NetEase, QQ Music (oiapi))
 
 ## Lyrics Sources
 
 The extension first tries Spotify's native lyrics endpoints. If those fail, it will automatically query third-party providers:
 
-1. **More Lyrics API** (`https://lyrics.kamiloo13.me/api`)
-2. **LRC.cx API** (`https://api.lrc.cx/api/v1/lyrics`)
-3. **NetEase Official API** (`https://music.163.com/api`)
-4. **QQ Music API** (`https://api.vkeys.cn/v2/music/tencent`)
-5. **NetEase API** (`https://api.vkeys.cn/v2/music/netease`)
-6. **QQ Music API (oiapi.net)** (`https://oiapi.net/api/QQMusicLyric`)
+1. **LRCLib** (`https://lrclib.net/api`) - open database, sends `Access-Control-Allow-Origin: *`
+2. **More Lyrics API** (`https://lyrics.kamiloo13.me/api`)
+3. **QQ Music API** (`https://api.vkeys.cn/v2/music/tencent`)
+4. **NetEase API** (`https://api.vkeys.cn/v2/music/netease`)
+5. **QQ Music API (oiapi.net)** (`https://oiapi.net/api/QQMusicLyric`)
 
-Note: Third-party providers can be slower to respond than Spotify's native lyrics.
+All providers run in parallel and the first synced match wins, so one slow or blocked source cannot hold up the rest. More Lyrics is behind Cloudflare and may answer with a challenge on some networks; that only makes it lose its turn.
+
+### Why LRC.cx and NetEase Official are not queried
+
+`api.lrc.cx` and `music.163.com` cannot be called from the Spotify client: neither sends an `Access-Control-Allow-Origin` header on any endpoint (LRC.cx answers `OPTIONS` with `405`), so the browser discards every response no matter how the URL is built. They are left out on purpose instead of filling the console with CORS errors on every track. The same lyrics are covered by the providers above.
+
+### Lyrics stuck on the loading spinner?
+- The extension now gives every lookup a hard deadline, retries automatically up to two times, and caches results per track, so the spinner always ends in lyrics or a "no lyrics" message. If you still want to force a fresh lookup, press the reload button in the header.
 
 ### Window not appearing?
 - Click the music note icon in Spotify's top bar

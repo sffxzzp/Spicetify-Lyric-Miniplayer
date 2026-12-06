@@ -49,8 +49,6 @@
             lightHeaderBg: 'rgba(232, 244, 236, 0.9)',
             lightControlsBg: 'rgba(232, 244, 236, 0.75)',
             lightFooterBg: 'rgba(232, 244, 236, 0.85)',
-            lightSettingsBg: 'rgba(246, 250, 247, 0.98)',
-            lightThemePickerBg: 'rgba(246, 250, 247, 0.98)',
         },
         pink: {
             name: 'Pink Pop',
@@ -66,8 +64,6 @@
             lightHeaderBg: 'rgba(255, 230, 242, 0.9)',
             lightControlsBg: 'rgba(255, 230, 242, 0.75)',
             lightFooterBg: 'rgba(255, 230, 242, 0.85)',
-            lightSettingsBg: 'rgba(255, 244, 249, 0.98)',
-            lightThemePickerBg: 'rgba(255, 244, 249, 0.98)',
         },
         kawaii: {
             name: 'Kawaii',
@@ -83,8 +79,6 @@
             lightHeaderBg: 'rgba(240, 228, 244, 0.9)',
             lightControlsBg: 'rgba(240, 228, 244, 0.75)',
             lightFooterBg: 'rgba(240, 228, 244, 0.85)',
-            lightSettingsBg: 'rgba(248, 243, 250, 0.98)',
-            lightThemePickerBg: 'rgba(248, 243, 250, 0.98)',
         },
         ocean: {
             name: 'Ocean Blue',
@@ -100,8 +94,6 @@
             lightHeaderBg: 'rgba(224, 241, 255, 0.9)',
             lightControlsBg: 'rgba(224, 241, 255, 0.75)',
             lightFooterBg: 'rgba(224, 241, 255, 0.85)',
-            lightSettingsBg: 'rgba(242, 249, 255, 0.98)',
-            lightThemePickerBg: 'rgba(242, 249, 255, 0.98)',
         },
         racing: {
             name: 'Racing Red',
@@ -117,8 +109,6 @@
             lightHeaderBg: 'rgba(255, 228, 228, 0.9)',
             lightControlsBg: 'rgba(255, 228, 228, 0.75)',
             lightFooterBg: 'rgba(255, 228, 228, 0.85)',
-            lightSettingsBg: 'rgba(255, 246, 246, 0.98)',
-            lightThemePickerBg: 'rgba(255, 246, 246, 0.98)',
         },
         sunset: {
             name: 'Sunset',
@@ -134,8 +124,6 @@
             lightHeaderBg: 'rgba(255, 231, 216, 0.9)',
             lightControlsBg: 'rgba(255, 231, 216, 0.75)',
             lightFooterBg: 'rgba(255, 231, 216, 0.85)',
-            lightSettingsBg: 'rgba(255, 247, 241, 0.98)',
-            lightThemePickerBg: 'rgba(255, 247, 241, 0.98)',
         },
         purple: {
             name: 'Galaxy',
@@ -151,8 +139,6 @@
             lightHeaderBg: 'rgba(234, 228, 255, 0.9)',
             lightControlsBg: 'rgba(234, 228, 255, 0.75)',
             lightFooterBg: 'rgba(234, 228, 255, 0.85)',
-            lightSettingsBg: 'rgba(247, 244, 255, 0.98)',
-            lightThemePickerBg: 'rgba(247, 244, 255, 0.98)',
         },
         mint: {
             name: 'Mint Fresh',
@@ -168,8 +154,6 @@
             lightHeaderBg: 'rgba(226, 245, 239, 0.9)',
             lightControlsBg: 'rgba(226, 245, 239, 0.75)',
             lightFooterBg: 'rgba(226, 245, 239, 0.85)',
-            lightSettingsBg: 'rgba(244, 252, 248, 0.98)',
-            lightThemePickerBg: 'rgba(244, 252, 248, 0.98)',
         },
         gold: {
             name: 'Luxury Gold',
@@ -185,8 +169,6 @@
             lightHeaderBg: 'rgba(255, 239, 213, 0.9)',
             lightControlsBg: 'rgba(255, 239, 213, 0.75)',
             lightFooterBg: 'rgba(255, 239, 213, 0.85)',
-            lightSettingsBg: 'rgba(255, 249, 238, 0.98)',
-            lightThemePickerBg: 'rgba(255, 249, 238, 0.98)',
         },
         cyberpunk: {
             name: 'Cyberpunk',
@@ -202,8 +184,6 @@
             lightHeaderBg: 'rgba(255, 224, 255, 0.9)',
             lightControlsBg: 'rgba(255, 224, 255, 0.75)',
             lightFooterBg: 'rgba(255, 224, 255, 0.85)',
-            lightSettingsBg: 'rgba(255, 245, 255, 0.98)',
-            lightThemePickerBg: 'rgba(255, 245, 255, 0.98)',
         },
         snow: {
             name: 'Frost',
@@ -219,8 +199,6 @@
             lightHeaderBg: 'rgba(229, 240, 255, 0.9)',
             lightControlsBg: 'rgba(229, 240, 255, 0.75)',
             lightFooterBg: 'rgba(229, 240, 255, 0.85)',
-            lightSettingsBg: 'rgba(246, 250, 255, 0.98)',
-            lightThemePickerBg: 'rgba(246, 250, 255, 0.98)',
         },
         rose: {
             name: 'Rose Gold',
@@ -236,8 +214,6 @@
             lightHeaderBg: 'rgba(255, 229, 236, 0.9)',
             lightControlsBg: 'rgba(255, 229, 236, 0.75)',
             lightFooterBg: 'rgba(255, 229, 236, 0.85)',
-            lightSettingsBg: 'rgba(255, 246, 249, 0.98)',
-            lightThemePickerBg: 'rgba(255, 246, 249, 0.98)',
         },
     };
 
@@ -632,21 +608,50 @@
     let isProgressDragging = false;
     let dragProgressRatio = 0;
 
+    // Every display switch is described once: `id` is the shared suffix of its
+    // settings row, label and toggle, `kind` says how it maps onto the UI, and
+    // `get`/`set` reach the state variable it owns. Order is the panel order.
+    const PREF_DEFS = [
+        { id: 'Lyrics', label: 'showLyrics', storage: STORAGE_KEYS.showLyrics, kind: 'collapse', get: () => showLyrics, set: (v) => { showLyrics = v; } },
+        { id: 'Center', label: 'centerLyrics', storage: STORAGE_KEYS.centerLyrics, kind: 'center', get: () => centerLyrics, set: (v) => { centerLyrics = v; } },
+        { id: 'Shuffle', label: 'shuffleButton', storage: STORAGE_KEYS.showShuffle, kind: 'hide', get: () => showShuffleBtn, set: (v) => { showShuffleBtn = v; } },
+        { id: 'Repeat', label: 'repeatButton', storage: STORAGE_KEYS.showRepeat, kind: 'hide', get: () => showRepeatBtn, set: (v) => { showRepeatBtn = v; } },
+        { id: 'Like', label: 'likeButton', storage: STORAGE_KEYS.showLike, kind: 'hide', get: () => showLikeBtn, set: (v) => { showLikeBtn = v; } },
+        { id: 'Close', label: 'closeButton', storage: STORAGE_KEYS.showClose, kind: 'hide', get: () => showCloseBtn, set: (v) => { showCloseBtn = v; } },
+        { id: 'Font', label: 'fontSizeSlider', storage: STORAGE_KEYS.showFont, kind: 'collapse', get: () => showFontSlider, set: (v) => { showFontSlider = v; } },
+        { id: 'Vol', label: 'volumeSlider', storage: STORAGE_KEYS.showVol, kind: 'collapse', get: () => showVolumeSlider, set: (v) => { showVolumeSlider = v; } },
+        { id: 'Progress', label: 'progressBar', storage: STORAGE_KEYS.showProgress, kind: 'hide', get: () => showProgressBar, set: (v) => { showProgressBar = v; } },
+        { id: 'Controls', label: 'controlsBar', storage: STORAGE_KEYS.showControls, kind: 'hide', get: () => showControls, set: (v) => { showControls = v; } },
+    ];
+
+    // The PiP element each switch shows or hides.
+    const PREF_TARGETS = {
+        Lyrics: 'lyricsContainer',
+        Center: 'lyricsContainer',
+        Shuffle: 'shuffleBtn',
+        Repeat: 'repeatBtn',
+        Like: 'likeBtn',
+        Close: 'closeBtn',
+        Font: 'fontRow',
+        Vol: 'volumeRow',
+        Progress: 'progressRow',
+        Controls: 'controls',
+    };
+
+    function applyPref(pref, value, ui) {
+        const el = ui?.[PREF_TARGETS[pref.id]];
+        if (!el) return;
+        if (pref.kind === 'center') el.classList.toggle('centered', value);
+        else if (pref.kind === 'collapse') setCollapsed(el, !value);
+        else setHidden(el, !value);
+    }
+
     // Load saved settings
     try {
         const savedSize = getStoredInt(STORAGE_KEYS.fontSize, fontSize);
         fontSize = savedSize;
 
-        showFontSlider = getStoredBool(STORAGE_KEYS.showFont, showFontSlider);
-        showVolumeSlider = getStoredBool(STORAGE_KEYS.showVol, showVolumeSlider);
-        showLyrics = getStoredBool(STORAGE_KEYS.showLyrics, showLyrics);
-        showShuffleBtn = getStoredBool(STORAGE_KEYS.showShuffle, showShuffleBtn);
-        showRepeatBtn = getStoredBool(STORAGE_KEYS.showRepeat, showRepeatBtn);
-        showLikeBtn = getStoredBool(STORAGE_KEYS.showLike, showLikeBtn);
-        showCloseBtn = getStoredBool(STORAGE_KEYS.showClose, showCloseBtn);
-        showProgressBar = getStoredBool(STORAGE_KEYS.showProgress, showProgressBar);
-        showControls = getStoredBool(STORAGE_KEYS.showControls, showControls);
-        centerLyrics = getStoredBool(STORAGE_KEYS.centerLyrics, centerLyrics);
+        PREF_DEFS.forEach(pref => pref.set(getStoredBool(pref.storage, pref.get())));
 
         const parsedIdle = getStoredInt(STORAGE_KEYS.idleDelay, idleDelayMs);
         if (!Number.isNaN(parsedIdle)) idleDelayMs = Math.min(30000, Math.max(500, parsedIdle));
@@ -681,8 +686,8 @@
             surface3: base.lightSurface3 || 'rgba(0, 0, 0, 0.04)',
             surface4: base.lightSurface4 || 'rgba(0, 0, 0, 0.08)',
             surface5: base.lightSurface5 || 'rgba(0, 0, 0, 0.15)',
-            settingsBg: base.lightBg || base.lightSettingsBg || 'rgba(248, 248, 251, 0.98)',
-            themePickerBg: base.lightBg || base.lightThemePickerBg || 'rgba(248, 248, 251, 0.98)',
+            settingsBg: base.lightBg || 'rgba(248, 248, 251, 0.98)',
+            themePickerBg: base.lightBg || 'rgba(248, 248, 251, 0.98)',
             toggleKnob: base.lightToggleKnob || '#ffffff',
             menuBtnOpacity: base.lightMenuBtnOpacity || 0.6,
             menuBtnHoverOpacity: base.lightMenuBtnHoverOpacity || 0.9,
@@ -694,11 +699,12 @@
         };
     }
 
-    function generateStyles(theme, mode) {
+    // Every theme colour lives in a CSS variable, so the stylesheet below can stay
+    // static: switching theme or light mode only rewrites this small block instead
+    // of re-parsing the whole ~1100-line sheet.
+    function generateThemeVars(theme, mode) {
         const t = resolveTheme(theme, mode);
         return `
-        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap');
-        
         :root {
             --accent: ${t.accent};
             --accent-hover: ${t.accentHover};
@@ -725,7 +731,17 @@
             --lyric-past-opacity: ${t.lyricPastOpacity ?? 0.4};
             --status-opacity: ${t.statusOpacity ?? 0.6};
             --subtext-opacity: ${t.subtextOpacity ?? 0.6};
+            --theme-bg: ${t.bg};
+            --header-bg: ${t.headerBg};
+            --controls-bg: ${t.controlsBg};
+            --footer-bg: ${t.footerBg};
         }
+    `;
+    }
+
+    // Theme-independent: all theme values above are read through a variable.
+    const BASE_CSS = `
+        @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&display=swap');
         
         *, *::before, *::after {
             margin: 0;
@@ -740,7 +756,7 @@
 
         body {
             font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-            background: ${t.bg};
+            background: var(--theme-bg);
             color: var(--text);
             display: flex;
             flex-direction: column;
@@ -816,7 +832,7 @@
             gap: 6px;
             padding: 2px 6px;
             min-height: 24px;
-            background: ${t.headerBg};
+            background: var(--header-bg);
             backdrop-filter: blur(10px);
             border-bottom: 1px solid var(--border);
             flex-shrink: 0;
@@ -1388,7 +1404,7 @@
             align-items: center;
             justify-content: space-between;
             padding: 6px 8px;
-            background: ${t.controlsBg};
+            background: var(--controls-bg);
             flex-shrink: 0;
             -webkit-app-region: no-drag;
             app-region: no-drag;
@@ -1649,7 +1665,7 @@
             align-items: center;
             gap: 6px;
             padding: 4px 8px 2px 8px;
-            background: ${t.footerBg};
+            background: var(--footer-bg);
             border-top: 1px solid var(--border);
             max-height: 40px;
             -webkit-app-region: no-drag;
@@ -1712,7 +1728,7 @@
 
         /* Footer */
         .footer {
-            background: ${t.footerBg};
+            background: var(--footer-bg);
             border-top: 1px solid var(--border);
             flex-shrink: 0;
             padding: 4px 8px;
@@ -1807,7 +1823,6 @@
             text-align: right;
         }
     `;
-    }
 
     // ==================== LYRICS FETCHING ====================
     // Only providers that answer with a valid Access-Control-Allow-Origin are
@@ -2623,16 +2638,7 @@
                 </div>
 
                 <div class="menu-section-title" id="displayTitle">${t('display')}</div>
-                ${toggleItem('toggleLyricsItem', 'toggleLyricsLabel', 'showLyrics', 'toggleLyrics', showLyrics)}
-                ${toggleItem('toggleCenterItem', 'toggleCenterLabel', 'centerLyrics', 'toggleCenter', centerLyrics)}
-                ${toggleItem('toggleShuffleItem', 'toggleShuffleLabel', 'shuffleButton', 'toggleShuffle', showShuffleBtn)}
-                ${toggleItem('toggleRepeatItem', 'toggleRepeatLabel', 'repeatButton', 'toggleRepeat', showRepeatBtn)}
-                ${toggleItem('toggleLikeItem', 'toggleLikeLabel', 'likeButton', 'toggleLike', showLikeBtn)}
-                ${toggleItem('toggleCloseItem', 'toggleCloseLabel', 'closeButton', 'toggleClose', showCloseBtn)}
-                ${toggleItem('toggleFontItem', 'toggleFontLabel', 'fontSizeSlider', 'toggleFont', showFontSlider)}
-                ${toggleItem('toggleVolItem', 'toggleVolLabel', 'volumeSlider', 'toggleVol', showVolumeSlider)}
-                ${toggleItem('toggleProgressItem', 'toggleProgressLabel', 'progressBar', 'toggleProgress', showProgressBar)}
-                ${toggleItem('toggleControlsItem', 'toggleControlsLabel', 'controlsBar', 'toggleControls', showControls)}
+                ${PREF_DEFS.map(pref => toggleItem(`toggle${pref.id}Item`, `toggle${pref.id}Label`, pref.label, `toggle${pref.id}`, pref.get())).join('')}
             </div>
         </div>
         `;
@@ -2700,7 +2706,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>${t('appTitle')}</title>
-    <style id="themeStyles">${generateStyles(currentTheme, colorMode)}</style>
+    <style id="themeStyles">${BASE_CSS}</style>
+    <style id="themeVars">${generateThemeVars(currentTheme, colorMode)}</style>
 </head>
 <body data-color-mode="${colorMode}">
     <div class="lyrics-wrap ${showLyrics ? '' : 'collapsed'} ${centerLyrics ? 'centered' : ''}" id="lyricsContainer" role="list">
@@ -2811,6 +2818,7 @@
                 'toggleVolItem',
                 'toggleVol',
                 'themeStyles',
+                'themeVars',
                 'openThemePicker',
                 'currentThemeName',
                 'themePicker',
@@ -2905,6 +2913,7 @@
             toggleVolItem,
             toggleVol,
             themeStyles,
+            themeVars,
             openThemePicker: openThemePickerBtn,
             currentThemeName,
             themePicker,
@@ -3178,7 +3187,7 @@
                     safeSet(STORAGE_KEYS.theme, currentTheme);
 
                     // Update styles
-                    themeStyles.textContent = generateStyles(currentTheme, colorMode);
+                    themeVars.textContent = generateThemeVars(currentTheme, colorMode);
 
                     // Update theme button
                     currentThemeName.textContent = THEMES[currentTheme].name;
@@ -3206,98 +3215,22 @@
         }
 
         function initToggles() {
-            const bindings = [
-                {
-                    item: toggleLyricsItem,
-                    toggle: toggleLyrics,
-                    get: () => showLyrics,
-                    set: (value) => { showLyrics = value; },
-                    apply: (value) => setCollapsed(lyricsContainer, !value),
-                    storageKey: STORAGE_KEYS.showLyrics,
-                },
-                {
-                    item: toggleCenterItem,
-                    toggle: toggleCenter,
-                    get: () => centerLyrics,
-                    set: (value) => { centerLyrics = value; },
-                    apply: (value) => {
-                        if (lyricsContainer) lyricsContainer.classList.toggle('centered', value);
-                    },
-                    storageKey: STORAGE_KEYS.centerLyrics,
-                },
-                {
-                    item: toggleProgressItem,
-                    toggle: toggleProgress,
-                    get: () => showProgressBar,
-                    set: (value) => { showProgressBar = value; },
-                    apply: (value) => setHidden(progressRow, !value),
-                    storageKey: STORAGE_KEYS.showProgress,
-                },
-                {
-                    item: toggleControlsItem,
-                    toggle: toggleControls,
-                    get: () => showControls,
-                    set: (value) => { showControls = value; },
-                    apply: (value) => setHidden(ui.controls, !value),
-                    storageKey: STORAGE_KEYS.showControls,
-                },
-                {
-                    item: toggleShuffleItem,
-                    toggle: toggleShuffle,
-                    get: () => showShuffleBtn,
-                    set: (value) => { showShuffleBtn = value; },
-                    apply: (value) => setHidden(shuffleBtn, !value),
-                    storageKey: STORAGE_KEYS.showShuffle,
-                },
-                {
-                    item: toggleRepeatItem,
-                    toggle: toggleRepeat,
-                    get: () => showRepeatBtn,
-                    set: (value) => { showRepeatBtn = value; },
-                    apply: (value) => setHidden(repeatBtn, !value),
-                    storageKey: STORAGE_KEYS.showRepeat,
-                },
-                {
-                    item: toggleLikeItem,
-                    toggle: toggleLike,
-                    get: () => showLikeBtn,
-                    set: (value) => { showLikeBtn = value; },
-                    apply: (value) => setHidden(likeBtn, !value),
-                    storageKey: STORAGE_KEYS.showLike,
-                },
-                {
-                    item: toggleCloseItem,
-                    toggle: toggleClose,
-                    get: () => showCloseBtn,
-                    set: (value) => { showCloseBtn = value; },
-                    apply: (value) => setHidden(closeBtn, !value),
-                    storageKey: STORAGE_KEYS.showClose,
-                },
-                {
-                    item: toggleFontItem,
-                    toggle: toggleFont,
-                    get: () => showFontSlider,
-                    set: (value) => { showFontSlider = value; },
-                    apply: (value) => setCollapsed(fontRow, !value),
-                    storageKey: STORAGE_KEYS.showFont,
-                },
-                {
-                    item: toggleVolItem,
-                    toggle: toggleVol,
-                    get: () => showVolumeSlider,
-                    set: (value) => { showVolumeSlider = value; },
-                    apply: (value) => setCollapsed(volumeRow, !value),
-                    storageKey: STORAGE_KEYS.showVol,
-                },
-            ];
-
-            bindings.forEach(bindToggle);
+            PREF_DEFS.forEach(pref => {
+                bindToggle({
+                    item: doc.getElementById(`toggle${pref.id}Item`),
+                    toggle: doc.getElementById(`toggle${pref.id}`),
+                    get: pref.get,
+                    set: pref.set,
+                    apply: (value) => applyPref(pref, value, ui),
+                    storageKey: pref.storage,
+                });
+            });
 
             onClick(toggleModeItem, () => {
                 colorMode = colorMode === 'light' ? 'dark' : 'light';
                 setToggleState(toggleMode, colorMode === 'light');
                 safeSet(STORAGE_KEYS.colorMode, colorMode);
-                themeStyles.textContent = generateStyles(currentTheme, colorMode);
+                themeVars.textContent = generateThemeVars(currentTheme, colorMode);
                 if (doc?.body) doc.body.dataset.colorMode = colorMode;
             });
 

@@ -1,0 +1,15 @@
+{
+  "name": "spicetify-lyric-miniplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Spicetify extension: floating Picture-in-Picture lyrics window",
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/main.js --bundle --format=iife --target=chrome110 --banner:js='// Lyric Miniplayer - built from src/main.js by npm run build. Do not edit directly.' --outfile=lyrics-overlay.js",
+    "check": "node --check lyrics-overlay.js && node --check src/main.js",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

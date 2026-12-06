@@ -149,6 +149,18 @@ spicetify config extensions lyrics-overlay.js-
 spicetify apply
 ```
 
+## Development
+
+`lyrics-overlay.js` is a build artifact. Edit the sources under `src/` (with the pure helpers in `src/lib/`) and rebuild:
+
+```bash
+npm install
+npm run build   # bundles src/main.js into lyrics-overlay.js
+npm test        # node:test suites for src/lib
+```
+
+Keep the rebuilt `lyrics-overlay.js` committed: that is the file Spicetify loads.
+
 ## License
 
 MIT License - Feel free to modify and share!

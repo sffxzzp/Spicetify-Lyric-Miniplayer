@@ -606,8 +606,10 @@
     let spinnerAngle = 0;
     let spinnerLastTime = 0;
     let initialScrollPending = false;
+    let suppressLyricScrollUntilNextLine = false;
     let lyricsRequestId = 0;
     let lyricsAbortController = null;
+    let lyricsTranslationController = null;
     let lyricsLoadStartedAt = 0;
     let lyricsRetryCount = 0;
     let lyricsRetryTimer = null;
@@ -799,7 +801,10 @@
             background: var(--surface-3);
         }
 
-        /* Header - Draggable */
+        /* Header - moved by JS (see bindWindowDrag), NOT app-region: drag.
+           Electron caches the draggable-region hit map and it goes stale after
+           the window is resized or hidden & re-shown (tabbing out), leaving the
+           header un-draggable until a reflow. JS moveBy has no such cache. */
         .header {
             display: flex;
             align-items: center;
@@ -810,10 +815,14 @@
             backdrop-filter: blur(10px);
             border-bottom: 1px solid var(--border);
             flex-shrink: 0;
-            cursor: default;
+            cursor: grab;
             user-select: none;
-            -webkit-app-region: drag !important;
-            app-region: drag !important;
+            -webkit-app-region: no-drag !important;
+            app-region: no-drag !important;
+        }
+
+        .header:active {
+            cursor: grabbing;
         }
 
         .track-info {
@@ -1885,14 +1894,13 @@
         return typeof text === 'string' && /[\p{L}\p{N}]/u.test(text);
     }
 
-    function mergeBilingualLyrics(baseLyrics, translationLyrics) {
+    function mergeBilingualLyrics(baseLyrics, translationLyrics, toleranceMs = 500) {
         if (!baseLyrics?.lines?.length || !translationLyrics?.lines?.length) return baseLyrics;
         if (!translationLyrics.synced) return baseLyrics;
 
         const merged = [];
         const baseLines = baseLyrics.lines.slice().sort((a, b) => a.startTime - b.startTime);
         const transLines = translationLyrics.lines.slice().sort((a, b) => a.startTime - b.startTime);
-        const toleranceMs = 500;
 
         let tIndex = 0;
         for (const line of baseLines) {
@@ -2227,16 +2235,19 @@
     // wins at once; a plain synced answer settles after a short grace window so a
     // bilingual provider still has a chance; otherwise the best of what arrived
     // before the deadline is used.
-    function fetchFallbackLyrics(meta, signal) {
+    function fetchFallbackLyrics(meta, signal, options = {}) {
         if (!meta?.title) return Promise.resolve(null);
 
-        const providers = [
-            fetchLrclibLyrics,
-            fetchMoreLyrics,
-            fetchVkeysQqLyrics,
-            fetchVkeysNeteaseLyrics,
-            fetchQq1Lyrics,
-        ];
+        // When only translations are wanted (official lyrics already on screen),
+        // skip the short grace window and keep waiting for a bilingual provider
+        // instead of settling on the first plain synced result.
+        const requireTranslations = options.requireTranslations === true;
+
+        // Only vkeys mirrors return a translation timeline for the same song, so a
+        // translation-only pass cannot gain anything from the other sources.
+        const providers = requireTranslations
+            ? [fetchVkeysQqLyrics, fetchVkeysNeteaseLyrics]
+            : [fetchLrclibLyrics, fetchMoreLyrics, fetchVkeysQqLyrics, fetchVkeysNeteaseLyrics, fetchQq1Lyrics];
         const candidates = [];
 
         return new Promise(resolve => {
@@ -2264,7 +2275,7 @@
                         candidates.push(result);
                         if (!result.synced || result.lines.length < 4) return;
                         if (result.lines.some(line => line.translation)) finish();
-                        else startGrace();
+                        else if (!requireTranslations) startGrace();
                     })
                     .catch(() => {})
                     .finally(() => {
@@ -2281,25 +2292,81 @@
 
             if (signal?.aborted) return null;
 
-            // Method 1: Color Lyrics API
+            const colorLyricsHost = 'https://spclient.wg.spotify.com/color-lyrics/v2';
+            const parseColorLyrics = body => {
+                const lyrics = body?.lyrics;
+                if (!lyrics?.lines) return null;
+                return {
+                    // LINE_SYNCED and SYLLABLE_SYNCED both carry line start times
+                    synced: !!lyrics.syncType && lyrics.syncType !== 'UNSYNCED',
+                    official: true,
+                    lines: lyrics.lines.map(line => ({
+                        startTime: parseInt(line.startTimeMs) || 0,
+                        text: line.words || ''
+                    }))
+                };
+            };
+
+            // Method 1: Spotify's own request builder (handles auth + token refresh).
+            // CosmosAsync can no longer reach https URLs on Spotify 1.3+ ("Resolver not found").
             try {
-                const response = await withTimeout(
-                    Spicetify.CosmosAsync.get(
-                        `https://spclient.wg.spotify.com/color-lyrics/v2/track/${trackId}?format=json&market=from_token`
-                    )
+                const res = await withTimeout(
+                    Spicetify.Platform?.RequestBuilder?.build?.()
+                        ?.withHost(colorLyricsHost)
+                        ?.withPath(`/track/${encodeURIComponent(trackId)}`)
+                        ?.withQueryParameters({ format: 'json', vocalRemoval: false })
+                        ?.withEndpointIdentifier('/track/{trackId}')
+                        ?.send()
                 );
-                if (response?.lyrics?.lines) {
-                    return {
-                        synced: response.lyrics.syncType === 'LINE_SYNCED',
-                        lines: response.lyrics.lines.map(line => ({
-                            startTime: parseInt(line.startTimeMs),
-                            text: line.words || ''
-                        }))
-                    };
+                const official = parseColorLyrics(res?.body) || parseColorLyrics(res);
+                if (official) return official;
+            } catch (e) {
+                console.warn('[Lyric Miniplayer] RequestBuilder lyrics fetch failed:', e);
+            }
+
+            if (signal?.aborted) return null;
+
+            // Method 2: plain fetch with the session token
+            try {
+                const token = Spicetify.Platform.AuthorizationAPI?.getState?.().token?.accessToken;
+                if (token) {
+                    const res = await withTimeout(fetch(
+                        `${colorLyricsHost}/track/${trackId}?format=json&vocalRemoval=false&market=from_token`,
+                        {
+                            headers: {
+                                Authorization: `Bearer ${token}`,
+                                'App-Platform': Spicetify.Platform.PlatformData?.app_platform || 'Win32_x86_64',
+                                'Spotify-App-Version': Spicetify.Platform.version
+                            },
+                            signal: signal || undefined
+                        }
+                    ));
+                    if (res?.ok) {
+                        const official = parseColorLyrics(await res.json());
+                        if (official) return official;
+                    } else if (res && res.status !== 404) {
+                        console.warn('[Lyric Miniplayer] Lyrics fetch failed with status', res.status);
+                    }
                 }
+            } catch (e) {
+                if (e?.name !== 'AbortError') {
+                    console.warn('[Lyric Miniplayer] Lyrics fetch failed:', e);
+                }
+            }
+
+            if (signal?.aborted) return null;
+
+            // Method 3: CosmosAsync, for older Spotify versions
+            try {
+                const official = parseColorLyrics(await withTimeout(
+                    Spicetify.CosmosAsync.get(
+                        `${colorLyricsHost}/track/${trackId}?format=json&market=from_token`
+                    )
+                ));
+                if (official) return official;
             } catch (e) {}
 
-            // Method 2: Platform Lyrics API
+            // Method 4: Platform Lyrics API
             if (Spicetify.Platform?.Lyrics) {
                 try {
                     const lyrics = await withTimeout(Spicetify.Platform.Lyrics.getLyrics(trackUri));
@@ -2315,7 +2382,7 @@
                 } catch (e) {}
             }
 
-            // Method 3: Legacy endpoint
+            // Method 5: Legacy endpoint
             try {
                 const altResponse = await Spicetify.CosmosAsync.get(
                     `wg://lyrics/v1/track/${trackId}?format=json&market=from_token`
@@ -3069,6 +3136,7 @@
                 setPanelState({ settingsOpen: true, themeOpen: false });
             });
 
+            bindWindowDrag(dragHeader, 'button, input, select, option, textarea, label, .menu-item');
             bindWindowDrag(settingsHeader, '.settings-close');
             bindWindowDrag(themePickerHeader, '.theme-picker-back');
             bindWindowDrag(settingsDragHandle);
@@ -3473,6 +3541,7 @@
         lastProgressRatio = null;
         lastActiveLyricIndex = -1;
         initialScrollPending = false;
+        suppressLyricScrollUntilNextLine = false;
     }
 
     function updatePipContent() {
@@ -3763,6 +3832,10 @@
             lyricsAbortController.abort();
             lyricsAbortController = null;
         }
+        if (lyricsTranslationController) {
+            lyricsTranslationController.abort();
+            lyricsTranslationController = null;
+        }
     }
 
     function readLyricsCache(uri) {
@@ -3784,9 +3857,26 @@
         lyricsCache.set(uri, { lyrics, time: Date.now() });
     }
 
-    function renderLyrics(lyrics) {
+    function renderLyrics(lyrics, options = {}) {
         const ui = getPipUi();
         if (!ui || !ui.lyricsContainer) return;
+
+        // Re-rendering mid-song (a background translation pass) must not yank the
+        // list: remember where the active line sat on screen and put it back there.
+        const preserveScroll = options.preserveScroll === true;
+        const container = ui.lyricsContainer;
+        let scrollAnchor = null;
+        if (preserveScroll) {
+            const activeEl = lastActiveLyricIndex >= 0 ? currentLyricElements?.[lastActiveLyricIndex] : null;
+            if (activeEl?.isConnected) {
+                scrollAnchor = {
+                    index: lastActiveLyricIndex,
+                    offsetTop: activeEl.getBoundingClientRect().top - container.getBoundingClientRect().top
+                };
+            } else {
+                scrollAnchor = { index: -1, scrollTop: container.scrollTop };
+            }
+        }
 
         currentLyrics = lyrics;
         currentLyricsFilteredLines = lyrics.lines.filter(line => line.text && line.text.trim());
@@ -3802,11 +3892,28 @@
 
         lyricsStatus = null;
         stopSpinnerAnimation();
-        ui.lyricsContainer.innerHTML = lyricsHtml;
-        currentLyricElements = Array.from(ui.lyricsContainer.querySelectorAll('.lyric'));
+        container.innerHTML = lyricsHtml;
+        currentLyricElements = Array.from(container.querySelectorAll('.lyric'));
         lastActiveLyricIndex = -1;
-        initialScrollPending = true;
-        updateCurrentLyric(true);
+
+        if (scrollAnchor) {
+            initialScrollPending = false;
+            const targetEl = scrollAnchor.index >= 0 ? currentLyricElements[scrollAnchor.index] : null;
+            if (targetEl) {
+                const newOffsetTop = targetEl.getBoundingClientRect().top - container.getBoundingClientRect().top;
+                container.scrollTop += newOffsetTop - scrollAnchor.offsetTop;
+            } else {
+                container.scrollTop = scrollAnchor.scrollTop;
+            }
+            // Re-apply the highlight at the same playback position and hold the
+            // follow loop until the next line change, so nothing jumps right after
+            // the swap.
+            suppressLyricScrollUntilNextLine = true;
+            updateCurrentLyric(false, null, true);
+        } else {
+            initialScrollPending = true;
+            updateCurrentLyric(true);
+        }
     }
 
     async function loadLyrics(uri, trackMeta = getTrackMetadata(), options = {}) {
@@ -3857,6 +3964,68 @@
 
         lyricsRetryCount = 0;
         renderLyrics(lyrics);
+
+        // Official Spotify lyrics never carry translations. Recover the bilingual
+        // view in the background by matching third-party translation lines onto the
+        // official timeline; lines that match nothing simply stay official-only.
+        if (lyrics.official && !lyrics.translationChecked) {
+            fillOfficialTranslations(uri, trackMeta, requestId, lyrics);
+        }
+    }
+
+    async function fillOfficialTranslations(uri, trackMeta, requestId, officialLyrics) {
+        if (!officialLyrics?.synced || !officialLyrics.lines?.length) {
+            officialLyrics.translationChecked = true;
+            return;
+        }
+
+        if (lyricsTranslationController) lyricsTranslationController.abort();
+        const controller = new AbortController();
+        lyricsTranslationController = controller;
+
+        try {
+            // Only the translation-capable sources are queried here (fetchFallbackLyrics
+            // narrows the chain for requireTranslations), and the official lines stay on
+            // screen while they answer.
+            const thirdParty = await fetchFallbackLyrics(trackMeta, controller.signal, { requireTranslations: true });
+            if (controller.signal.aborted || requestId !== lyricsRequestId || currentTrackUri !== uri) return;
+
+            const translatedLines = thirdParty?.synced
+                ? thirdParty.lines.filter(line => hasTranslationText(line.translation))
+                : [];
+            if (!translatedLines.length) {
+                officialLyrics.translationChecked = true;
+                return;
+            }
+
+            // Sources timestamp the same song slightly differently, so allow a wider
+            // window than the 500ms used when merging an LRC with its own translation.
+            const merged = mergeBilingualLyrics(
+                officialLyrics,
+                {
+                    synced: true,
+                    lines: translatedLines.map(line => ({ startTime: line.startTime, text: line.translation }))
+                },
+                1000
+            );
+
+            if (!merged.lines.some(line => hasTranslationText(line.translation))) {
+                officialLyrics.translationChecked = true;
+                return;
+            }
+
+            merged.official = true;
+            merged.translationChecked = true;
+            officialLyrics.translationChecked = true;
+
+            writeLyricsCache(uri, merged);
+            if (requestId !== lyricsRequestId || currentTrackUri !== uri) return;
+            renderLyrics(merged, { preserveScroll: true });
+        } catch (e) {
+            // A missing translation must never affect the official lyrics.
+        } finally {
+            if (lyricsTranslationController === controller) lyricsTranslationController = null;
+        }
     }
 
     // Watchdog: nothing may leave the spinner up forever. If a load has been
@@ -3882,7 +4051,7 @@
         }, delay);
     }
 
-    function updateCurrentLyric(forceScroll = false, overrideTimeMs = null) {
+    function updateCurrentLyric(forceScroll = false, overrideTimeMs = null, skipScrollOnce = false) {
         const ui = getPipUi();
         if (!ui || !currentLyrics?.synced) return;
 
@@ -3900,7 +4069,8 @@
             }
         }
 
-        if (activeIdx !== lastActiveLyricIndex) {
+        const indexChanged = activeIdx !== lastActiveLyricIndex;
+        if (indexChanged) {
             const prevIdx = lastActiveLyricIndex;
             const prevValid = Number.isFinite(prevIdx) && prevIdx >= 0;
             const minIdx = prevValid ? Math.min(prevIdx, activeIdx) : Math.max(0, activeIdx);
@@ -3924,8 +4094,14 @@
             lastActiveLyricIndex = activeIdx;
         }
 
+        // A scroll-preserving re-render keeps the list where it was until the song
+        // actually moves on to another line.
+        const followHeld = suppressLyricScrollUntilNextLine && !indexChanged && !forceScroll;
+        const skipScroll = skipScrollOnce || followHeld;
+        if (!skipScroll) suppressLyricScrollUntilNextLine = false;
+
         const isPlaying = Spicetify.Player.isPlaying();
-        const shouldScroll = isPlaying || forceScroll || initialScrollPending;
+        const shouldScroll = !skipScroll && (isPlaying || forceScroll || initialScrollPending);
         if (shouldScroll && lyrics.length) {
             const scrollIdx = activeIdx >= 0 ? activeIdx : 0;
             const target = lyrics[scrollIdx];
@@ -4000,19 +4176,85 @@
     }
 
     // ==================== TOPBAR BUTTON ====================
-    function createButton() {
-        if (Spicetify.Topbar?.Button) {
-            new Spicetify.Topbar.Button(
-                'Lyric Miniplayer',
-                `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+    const BUTTON_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
                     <path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/>
                     <path d="M19 3h-2v2h2v2h2V5h-2V3z" opacity="0.6"/>
-                </svg>`,
-                openPictureInPicture,
-                false
-            );
+                </svg>`;
+
+    async function createButton() {
+        // The Topbar API can register after Player/Platform, so wait for it (up to ~10s)
+        for (let i = 0; i < 100 && !Spicetify.Topbar?.Button; i++) {
+            await new Promise(resolve => setTimeout(resolve, 100));
         }
 
+        let topbarButton = null;
+        try {
+            if (Spicetify.Topbar?.Button) {
+                topbarButton = new Spicetify.Topbar.Button(
+                    'Lyric Miniplayer',
+                    BUTTON_ICON,
+                    openPictureInPicture,
+                    false
+                );
+            }
+        } catch (e) {
+            console.warn('[Lyric Miniplayer] Topbar button failed:', e);
+        }
+
+        // Spicetify only mounts Topbar buttons once it finds Spotify's top bar by its
+        // mapped class names. When Spotify ships a build newer than that class map, the
+        // button is created but never attached, so mount our own next to the profile button.
+        injectFallbackButton(() => topbarButton?.element?.isConnected);
+    }
+
+    function injectFallbackButton(isTopbarMounted) {
+        if (document.getElementById('lyric-miniplayer-fallback-btn')) return;
+
+        const style = document.createElement('style');
+        style.textContent = `
+            #lyric-miniplayer-fallback-btn {
+                display: inline-flex; align-items: center; justify-content: center;
+                width: 32px; height: 32px; margin-inline-end: 8px; padding: 0;
+                border: none; border-radius: 50%; cursor: pointer;
+                background: transparent; color: var(--text-subdued, #b3b3b3);
+                transition: color .15s, transform .15s;
+            }
+            #lyric-miniplayer-fallback-btn:hover { color: var(--text-base, #fff); transform: scale(1.04); }
+        `;
+        document.head.appendChild(style);
+
+        const button = document.createElement('button');
+        button.id = 'lyric-miniplayer-fallback-btn';
+        button.setAttribute('aria-label', 'Lyric Miniplayer');
+        button.title = 'Lyric Miniplayer';
+        button.innerHTML = BUTTON_ICON;
+        button.addEventListener('click', openPictureInPicture);
+
+        const mount = () => {
+            if (isTopbarMounted()) {
+                button.remove();
+                return;
+            }
+            if (button.isConnected) return;
+
+            const userWidget = document.querySelector('#global-nav-bar [data-testid="user-widget-link"]');
+            const navBar = document.getElementById('global-nav-bar');
+            // Insert just left of the profile button, climbing out of single-child wrappers
+            // (tooltip divs etc.) so we land in the nav bar's row of buttons
+            let anchor = userWidget;
+            while (anchor?.parentElement && anchor.parentElement !== navBar && anchor.parentElement.childElementCount === 1) {
+                anchor = anchor.parentElement;
+            }
+            if (anchor?.parentElement) {
+                anchor.parentElement.insertBefore(button, anchor);
+            } else if (navBar) {
+                navBar.appendChild(button);
+            }
+        };
+
+        // React re-renders can drop the node, so keep re-mounting it
+        new MutationObserver(mount).observe(document.body, { childList: true, subtree: true });
+        mount();
     }
 
     // ==================== EVENT LISTENERS ====================

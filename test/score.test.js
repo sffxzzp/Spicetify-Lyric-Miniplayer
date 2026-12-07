@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { MIN_CANDIDATE_LINES, scoreLyrics, pickBestLyrics } from '../src/lib/score.js';
+import { isConfirmedLyrics, MIN_CANDIDATE_LINES, scoreLyrics, pickBestLyrics } from '../src/lib/score.js';
 
 const lines = (count, translated = 0) =>
     Array.from({ length: count }, (_, i) => ({
@@ -37,6 +37,37 @@ test('pickBestLyrics still answers when every candidate is short', () => {
     const shortPlain = { synced: false, lines: lines(3) };
 
     assert.equal(pickBestLyrics([shortPlain, shortSynced]), shortSynced);
+});
+
+test('isConfirmedLyrics requires another candidate to back the answer up', () => {
+    const candidate = { synced: true, lines: lines(10) };
+    const same = { synced: true, lines: lines(10) };
+    const different = { synced: true, lines: lines(10).map(line => ({ ...line, text: `other ${line.text}` })) };
+
+    assert.equal(isConfirmedLyrics(candidate, [candidate]), false);
+    assert.equal(isConfirmedLyrics(candidate, [candidate, same]), true);
+    assert.equal(isConfirmedLyrics(candidate, [candidate, different]), false);
+    assert.equal(isConfirmedLyrics(null, [same]), false);
+});
+
+test('a lone long candidate loses to two providers that agree', () => {
+    const different = (count, prefix) =>
+        Array.from({ length: count }, (_, i) => ({ startTime: i * 1000, text: `${prefix} ${i}` }));
+
+    // Without confirmation the 30-line copy would win on length alone.
+    const lone = { synced: true, lines: different(30, 'different song') };
+    const agreedA = { synced: true, lines: lines(10) };
+    const agreedB = { synced: true, lines: lines(10) };
+
+    const best = pickBestLyrics([lone, agreedA, agreedB]);
+    assert.notEqual(best, lone);
+    assert.ok(best === agreedA || best === agreedB);
+});
+
+test('a lone answer is still used when it is all that arrives', () => {
+    const only = { synced: true, lines: lines(10) };
+
+    assert.equal(pickBestLyrics([only]), only);
 });
 
 test('pickBestLyrics prefers the bilingual copy among plausible candidates', () => {

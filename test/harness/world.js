@@ -36,6 +36,7 @@ export const TRACK = {
 // states the expected behaviour instead of repeating the implementation.
 export const PREFS = [
     { id: 'Lyrics', item: 'toggleLyricsItem', target: 'lyricsContainer', storage: 'lyrics-overlay-showlyrics', defaultOn: true, offClass: 'collapsed' },
+    { id: 'Translation', item: 'toggleTranslationItem', target: 'lyricsContainer', storage: 'lyrics-overlay-showtranslation', defaultOn: true, offClass: 'hide-translations' },
     { id: 'Center', item: 'toggleCenterItem', target: 'lyricsContainer', storage: 'lyrics-overlay-centerlyrics', defaultOn: true, onClass: 'centered' },
     { id: 'Shuffle', item: 'toggleShuffleItem', target: 'shuffleBtn', storage: 'lyrics-overlay-showshuffle', defaultOn: true, offClass: 'hidden' },
     { id: 'Repeat', item: 'toggleRepeatItem', target: 'repeatBtn', storage: 'lyrics-overlay-showrepeat', defaultOn: true, offClass: 'hidden' },

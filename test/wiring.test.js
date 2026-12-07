@@ -41,8 +41,8 @@ const classTargets = new Set(['controls']);
 
 test('the wiring tables can be read out of the source', () => {
     assert.ok(boundIds.length > 40, `expected the withIds list, found ${boundIds.length} entries`);
-    assert.equal(prefIds.length, 10);
-    assert.equal(prefTargets.length, 10);
+    assert.equal(prefIds.length, 11);
+    assert.equal(prefTargets.length, 11);
 });
 
 test('every element bound with withIds is produced by the markup', () => {

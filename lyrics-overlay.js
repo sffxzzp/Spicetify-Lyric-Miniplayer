@@ -50,6 +50,18 @@
   function hasTranslationText(text) {
     return typeof text === "string" && /[\p{L}\p{N}]/u.test(text);
   }
+  function normalizeLyricText(text) {
+    return String(text || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+  }
+  function lyricsShareText(baseLyrics, candidate, minimumShare = 0.5) {
+    const baseKeys = new Set(
+      (baseLyrics?.lines || []).map((line) => normalizeLyricText(line?.text)).filter(Boolean)
+    );
+    const candidateKeys = (candidate?.lines || []).map((line) => normalizeLyricText(line?.text)).filter(Boolean);
+    if (!baseKeys.size || !candidateKeys.length) return false;
+    const shared = candidateKeys.filter((key) => baseKeys.has(key)).length;
+    return shared / candidateKeys.length >= minimumShare;
+  }
   function mergeBilingualLyrics(baseLyrics, translationLyrics, toleranceMs = 500) {
     if (!baseLyrics?.lines?.length || !translationLyrics?.lines?.length) return baseLyrics;
     if (!translationLyrics.synced) return baseLyrics;
@@ -79,7 +91,10 @@
   }
 
   // src/lib/score.js
-  var MIN_CANDIDATE_LINES = 4;
+  var MIN_CANDIDATE_LINES = 6;
+  function isConfirmedLyrics(candidate, candidates) {
+    return (candidates || []).some((other) => other && other !== candidate && lyricsShareText(candidate, other));
+  }
   function scoreLyrics(lyrics) {
     if (!lyrics?.lines?.length) return -1;
     const syncedBonus = lyrics.synced ? 1e3 : 0;
@@ -91,9 +106,11 @@
   function pickBestLyrics(candidates) {
     const plausible = candidates.filter((candidate) => candidate?.lines?.length >= MIN_CANDIDATE_LINES);
     const pool = plausible.length ? plausible : candidates;
+    const confirmed = pool.filter((candidate) => isConfirmedLyrics(candidate, pool));
+    const finalPool = confirmed.length ? confirmed : pool;
     let best = null;
     let bestScore = 0;
-    for (const candidate of pool) {
+    for (const candidate of finalPool) {
       const score = scoreLyrics(candidate);
       if (score > bestScore) {
         bestScore = score;
@@ -368,6 +385,7 @@
         lightMode: "Light Mode",
         idleFade: "Idle Fade",
         showLyrics: "Show Lyrics",
+        bilingualLyrics: "Bilingual Lyrics",
         centerLyrics: "Center Lyrics",
         progressBar: "Progress Bar",
         controlsBar: "Controls",
@@ -414,6 +432,7 @@
         lightMode: "\u6D45\u8272\u6A21\u5F0F",
         idleFade: "\u7A7A\u95F2\u6DE1\u51FA",
         showLyrics: "\u663E\u793A\u6B4C\u8BCD",
+        bilingualLyrics: "\u53CC\u8BED\u6B4C\u8BCD",
         centerLyrics: "\u5C45\u4E2D\u6B4C\u8BCD",
         progressBar: "\u8FDB\u5EA6\u6761",
         controlsBar: "\u63A7\u5236\u533A",
@@ -460,6 +479,7 @@
         lightMode: "\u6DFA\u8272\u6A21\u5F0F",
         idleFade: "\u9592\u7F6E\u6DE1\u51FA",
         showLyrics: "\u986F\u793A\u6B4C\u8A5E",
+        bilingualLyrics: "\u96D9\u8A9E\u6B4C\u8A5E",
         centerLyrics: "\u7F6E\u4E2D\u6B4C\u8A5E",
         progressBar: "\u9032\u5EA6\u689D",
         controlsBar: "\u63A7\u5236\u5217",
@@ -509,6 +529,7 @@
       showFont: "lyrics-overlay-showfont",
       showVol: "lyrics-overlay-showvol",
       showLyrics: "lyrics-overlay-showlyrics",
+      showTranslation: "lyrics-overlay-showtranslation",
       showShuffle: "lyrics-overlay-showshuffle",
       showRepeat: "lyrics-overlay-showrepeat",
       showLike: "lyrics-overlay-showlike",
@@ -664,11 +685,13 @@
     let pipSessionId = 0;
     let currentLyrics = null;
     let currentTrackUri = null;
+    let officialLyricsBackup = null;
     let updateIntervalId = null;
     let fontSize = CONFIG.defaultFontSize;
     let showFontSlider = false;
     let showVolumeSlider = true;
     let showLyrics = true;
+    let showTranslation = true;
     let showShuffleBtn = true;
     let showRepeatBtn = true;
     let showLikeBtn = true;
@@ -696,6 +719,7 @@
     let currentLyricsFilteredLines = [];
     let currentLyricElements = [];
     let lastActiveLyricIndex = -1;
+    let lastScrolledLyric = null;
     let lastIsPlaying = null;
     let lastShuffle = null;
     let lastRepeatMode = null;
@@ -708,6 +732,9 @@
     const PREF_DEFS = [
       { id: "Lyrics", label: "showLyrics", storage: STORAGE_KEYS.showLyrics, kind: "collapse", get: () => showLyrics, set: (v) => {
         showLyrics = v;
+      } },
+      { id: "Translation", label: "bilingualLyrics", storage: STORAGE_KEYS.showTranslation, kind: "translation", get: () => showTranslation, set: (v) => {
+        showTranslation = v;
       } },
       { id: "Center", label: "centerLyrics", storage: STORAGE_KEYS.centerLyrics, kind: "center", get: () => centerLyrics, set: (v) => {
         centerLyrics = v;
@@ -739,6 +766,7 @@
     ];
     const PREF_TARGETS = {
       Lyrics: "lyricsContainer",
+      Translation: "lyricsContainer",
       Center: "lyricsContainer",
       Shuffle: "shuffleBtn",
       Repeat: "repeatBtn",
@@ -753,8 +781,26 @@
       const el = ui?.[PREF_TARGETS[pref.id]];
       if (!el) return;
       if (pref.kind === "center") el.classList.toggle("centered", value);
-      else if (pref.kind === "collapse") setCollapsed(el, !value);
+      else if (pref.kind === "translation") {
+        el.classList.toggle("hide-translations", !value);
+        syncTranslationSource(value);
+      } else if (pref.kind === "collapse") setCollapsed(el, !value);
       else setHidden(el, !value);
+    }
+    function syncTranslationSource(enabled) {
+      const backup = officialLyricsBackup;
+      if (!enabled) {
+        if (!backup || backup.uri !== currentTrackUri) return;
+        officialLyricsBackup = null;
+        const official = backup.lyrics;
+        official.translationChecked = false;
+        writeLyricsCache(currentTrackUri, official);
+        renderLyrics(official, { preserveScroll: true });
+        return;
+      }
+      if (currentLyrics?.official && !currentLyrics.translationChecked) {
+        fillBilingualFromProvider(currentTrackUri, getTrackMetadata(), lyricsRequestId, currentLyrics);
+      }
     }
     try {
       const savedSize = getStoredInt(STORAGE_KEYS.fontSize, fontSize);
@@ -1655,7 +1701,9 @@
             padding: 5px 0;
             color: var(--text);
             opacity: var(--lyric-base-opacity);
-            transition: all 0.2s ease;
+            /* Named properties only: transitioning all also animated font-size. */
+            transition: opacity 0.25s ease, color 0.25s ease,
+                transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.35s ease;
             cursor: default;
             line-height: 1.35;
             transform-origin: left center;
@@ -1666,6 +1714,10 @@
             font-size: 0.92em;
             opacity: 0.78;
             margin-top: 2px;
+        }
+
+        .lyrics-wrap.hide-translations .lyric-translation {
+            display: none;
         }
 
         .lyric.active .lyric-translation {
@@ -1685,7 +1737,7 @@
             opacity: 1;
             color: var(--accent);
             font-weight: 500;
-            transform: scale(1.02);
+            transform: translateY(-1px) scale(1.02);
             text-shadow: 0 0 20px var(--text-glow);
         }
 
@@ -2189,9 +2241,13 @@
           Promise.resolve().then(() => provider(meta, signal)).then((result) => {
             if (settled || !result?.lines?.length) return;
             candidates.push(result);
-            if (!result.synced || result.lines.length < 4) return;
-            if (result.lines.some((line) => line.translation)) finish();
-            else if (!requireTranslations) startGrace();
+            if (!result.synced || result.lines.length < MIN_CANDIDATE_LINES) return;
+            const bilingual = result.lines.some((line) => line.translation);
+            if (bilingual && (requireTranslations || isConfirmedLyrics(result, candidates))) {
+              finish();
+            } else if (!requireTranslations) {
+              startGrace();
+            }
           }).catch(() => {
           }).finally(() => {
             pending -= 1;
@@ -2550,7 +2606,7 @@
     <style id="themeVars">${generateThemeVars(currentTheme, colorMode)}</style>
 </head>
 <body data-color-mode="${colorMode}">
-    <div class="lyrics-wrap ${showLyrics ? "" : "collapsed"} ${centerLyrics ? "centered" : ""}" id="lyricsContainer" role="list">
+    <div class="lyrics-wrap ${showLyrics ? "" : "collapsed"} ${centerLyrics ? "centered" : ""} ${showTranslation ? "" : "hide-translations"}" id="lyricsContainer" role="list">
         <div class="status-msg">
             <div class="spinner"></div>
         </div>
@@ -2589,6 +2645,7 @@
           "toggleModeLabel",
           "idleDelayLabel",
           "toggleLyricsLabel",
+          "toggleTranslationLabel",
           "toggleCenterLabel",
           "toggleProgressLabel",
           "toggleControlsLabel",
@@ -2683,6 +2740,7 @@
         toggleModeLabel,
         idleDelayLabel,
         toggleLyricsLabel,
+        toggleTranslationLabel,
         toggleCenterLabel,
         toggleProgressLabel,
         toggleControlsLabel,
@@ -2774,6 +2832,7 @@
           [toggleModeLabel, "lightMode"],
           [idleDelayLabel, "idleFade"],
           [toggleLyricsLabel, "showLyrics"],
+          [toggleTranslationLabel, "bilingualLyrics"],
           [toggleCenterLabel, "centerLyrics"],
           [toggleProgressLabel, "progressBar"],
           [toggleControlsLabel, "controlsBar"],
@@ -3609,6 +3668,7 @@
       stopSpinnerAnimation();
       container.innerHTML = lyricsHtml;
       currentLyricElements = Array.from(container.querySelectorAll(".lyric"));
+      lastScrolledLyric = null;
       lastActiveLyricIndex = -1;
       if (scrollAnchor) {
         initialScrollPending = false;
@@ -3664,11 +3724,11 @@
       }
       lyricsRetryCount = 0;
       renderLyrics(lyrics);
-      if (lyrics.official && !lyrics.translationChecked) {
-        fillOfficialTranslations(uri, trackMeta, requestId, lyrics);
+      if (showTranslation && lyrics.official && !lyrics.translationChecked) {
+        fillBilingualFromProvider(uri, trackMeta, requestId, lyrics);
       }
     }
-    async function fillOfficialTranslations(uri, trackMeta, requestId, officialLyrics) {
+    async function fillBilingualFromProvider(uri, trackMeta, requestId, officialLyrics) {
       if (!officialLyrics?.synced || !officialLyrics.lines?.length) {
         officialLyrics.translationChecked = true;
         return;
@@ -3678,30 +3738,17 @@
       lyricsTranslationController = controller;
       try {
         const thirdParty = await fetchFallbackLyrics(trackMeta, controller.signal, { requireTranslations: true });
-        if (controller.signal.aborted || requestId !== lyricsRequestId || currentTrackUri !== uri) return;
-        const translatedLines = thirdParty?.synced ? thirdParty.lines.filter((line) => hasTranslationText(line.translation)) : [];
-        if (!translatedLines.length) {
+        if (!showTranslation || controller.signal.aborted || requestId !== lyricsRequestId || currentTrackUri !== uri) {
+          return;
+        }
+        const bilingual = thirdParty?.synced && thirdParty.lines.some((line) => hasTranslationText(line.translation)) ? thirdParty : null;
+        if (!bilingual || !lyricsShareText(officialLyrics, bilingual)) {
           officialLyrics.translationChecked = true;
           return;
         }
-        const merged = mergeBilingualLyrics(
-          officialLyrics,
-          {
-            synced: true,
-            lines: translatedLines.map((line) => ({ startTime: line.startTime, text: line.translation }))
-          },
-          1e3
-        );
-        if (!merged.lines.some((line) => hasTranslationText(line.translation))) {
-          officialLyrics.translationChecked = true;
-          return;
-        }
-        merged.official = true;
-        merged.translationChecked = true;
-        officialLyrics.translationChecked = true;
-        writeLyricsCache(uri, merged);
-        if (requestId !== lyricsRequestId || currentTrackUri !== uri) return;
-        renderLyrics(merged, { preserveScroll: true });
+        officialLyricsBackup = { uri, lyrics: officialLyrics };
+        writeLyricsCache(uri, bilingual);
+        renderLyrics(bilingual, { preserveScroll: true });
       } catch (e) {
       } finally {
         if (lyricsTranslationController === controller) lyricsTranslationController = null;
@@ -3774,8 +3821,9 @@
       if (shouldScroll && lyrics.length) {
         const scrollIdx = activeIdx >= 0 ? activeIdx : 0;
         const target = lyrics[scrollIdx];
-        if (target) {
+        if (target && target !== lastScrolledLyric) {
           target.scrollIntoView({ behavior: isPlaying || forceScroll ? "smooth" : "auto", block: "center" });
+          lastScrolledLyric = target;
           initialScrollPending = false;
         }
       }
@@ -3821,7 +3869,7 @@
       if (!line?.translation) return escapeHtml(line?.text || "");
       const base = escapeHtml(line.text || "");
       const trans = escapeHtml(line.translation || "");
-      return `${base}<br><span class="lyric-translation">${trans}</span>`;
+      return `${base}<span class="lyric-translation">${trans}</span>`;
     }
     function getTrackDurationMs(item = Spicetify.Player.data?.item) {
       return item?.duration?.milliseconds ?? item?.duration_ms ?? item?.duration ?? Spicetify.Player.getDuration?.() ?? 0;

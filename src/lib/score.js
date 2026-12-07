@@ -1,8 +1,16 @@
 // Ranking of lyric candidates returned by the third-party providers.
 
-// A provider that answers with only a couple of lines matched the wrong
+import { lyricsShareText } from './lrc.js';
+
+// A provider that answers with only a handful of lines matched the wrong
 // recording. Such candidates are dropped as long as a plausible one exists.
-export const MIN_CANDIDATE_LINES = 4;
+export const MIN_CANDIDATE_LINES = 6;
+
+// Whether another candidate backs this one up. Ranking and the "may settle early"
+// decision in main.js judge a match with this one call.
+export function isConfirmedLyrics(candidate, candidates) {
+    return (candidates || []).some(other => other && other !== candidate && lyricsShareText(candidate, other));
+}
 
 export function scoreLyrics(lyrics) {
     if (!lyrics?.lines?.length) return -1;
@@ -20,9 +28,15 @@ export function pickBestLyrics(candidates) {
     // Every provider matched poorly; fall back to whatever arrived.
     const pool = plausible.length ? plausible : candidates;
 
+    // With no official lyrics to compare against, a candidate is only preferred
+    // over one that another provider also returned. When every answer stands
+    // alone (one provider, or unrelated recordings) the unconfirmed pool is used.
+    const confirmed = pool.filter(candidate => isConfirmedLyrics(candidate, pool));
+    const finalPool = confirmed.length ? confirmed : pool;
+
     let best = null;
     let bestScore = 0;
-    for (const candidate of pool) {
+    for (const candidate of finalPool) {
         const score = scoreLyrics(candidate);
         if (score > bestScore) {
             bestScore = score;

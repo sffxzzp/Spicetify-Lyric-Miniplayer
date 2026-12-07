@@ -24,7 +24,7 @@ A Spicetify extension that puts Spotify's lyrics into a **floating Picture-in-Pi
 - Synced lines with the current one highlighted and scrolled into view
 - Bilingual view: a translation is shown under the original line and highlighted with it
 - Official Spotify lyrics first, with third-party providers as a fallback
-- Official lyrics are backfilled with translations in the background, so a bilingual copy is preferred without delaying the first paint
+- When a provider has a bilingual copy of the same song, it replaces the official lyrics in the background, so the text and its translation always share one timeline
 - Click any line to seek to it; scrolling by hand pauses auto-follow until the active line is visible again
 - Per-track cache and a watchdog, so a lookup always ends in lyrics or a clear "no lyrics" state
 
@@ -107,6 +107,7 @@ Open the panel with the menu icon in the header.
 | Toggle | Shows or hides |
 | --- | --- |
 | Show lyrics | The lyrics section |
+| Bilingual Lyrics | The translation under each lyric; off keeps the official lyrics and stops the provider copy from replacing them |
 | Center lyrics | Centred instead of left-aligned lines |
 | Shuffle button | Shuffle in the controls |
 | Repeat button | Repeat off/all/one |
@@ -148,9 +149,11 @@ Every theme has a hand-written light variant; changing the theme or the colour m
    - NetEase via `api.vkeys.cn`
    - QQ Music via `oiapi.net`
 
-A synced result that also carries translations wins immediately. A plain synced result waits out a 1.2 s grace window so a bilingual provider can still answer; after that the best candidate that arrived is used. Candidates are ranked by how many of their lines carry translations, so three stray translated lines cannot beat a fully bilingual copy.
+A synced result that also carries translations wins once another provider agrees with it. A plain synced result waits out a 1.2 s grace window so a bilingual provider can still answer; after that the best candidate that arrived is used. Candidates are ranked by how many of their lines carry translations, so three stray translated lines cannot beat a fully bilingual copy.
 
-Official lyrics never carry translations. When the official copy arrives, the translation-capable providers are queried in the background and their lines are matched onto the official timeline; lines that match nothing stay official-only. The first paint is never delayed for this.
+When Spotify has no lyrics for the track there is no official text to compare a provider against, so a candidate is only preferred when a second, independent provider returned the same lines (at least half of them). A lone answer is still used when it is all that arrives, and candidates with fewer than six lines are dropped as long as a fuller one exists.
+
+Official lyrics never carry translations. When the official copy is on screen and the Bilingual Lyrics switch is on, the translation-capable providers are queried in the background; if one of them returns a synced bilingual copy of the same song, it replaces the official lyrics outright. Splicing translations onto the official timeline is what used to put a translation under the wrong line: two sources time the same song several lines apart. A copy may only take over when at least half of its lines match the official text, so a search hit for another recording (or a live version that only shares the chorus) is discarded. With the switch off the official lyrics are left untouched, and turning the switch off after a provider copy took over puts the official lyrics back.
 
 Results are cached per track for 30 minutes (up to 40 tracks). Every load has a hard deadline, two automatic retries with backoff, and a watchdog; the reload button in the header forces a fresh lookup.
 

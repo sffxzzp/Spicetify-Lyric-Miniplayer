@@ -1,8 +1,8 @@
 // Lyric Miniplayer - Spicetify Extension
 // Creates a floating Picture-in-Picture lyrics window that stays on top of all apps
 
-import { hasTranslationText, mergeBilingualLyrics, parseLrcToLyrics } from './lib/lrc.js';
-import { pickBestLyrics } from './lib/score.js';
+import { hasTranslationText, lyricsShareText, mergeBilingualLyrics, parseLrcToLyrics } from './lib/lrc.js';
+import { isConfirmedLyrics, MIN_CANDIDATE_LINES, pickBestLyrics } from './lib/score.js';
 import { resolveLanguage } from './lib/language.js';
 import { formatTime } from './lib/format.js';
 import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
@@ -235,6 +235,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             lightMode: 'Light Mode',
             idleFade: 'Idle Fade',
             showLyrics: 'Show Lyrics',
+            bilingualLyrics: 'Bilingual Lyrics',
             centerLyrics: 'Center Lyrics',
             progressBar: 'Progress Bar',
             controlsBar: 'Controls',
@@ -281,6 +282,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             lightMode: '浅色模式',
             idleFade: '空闲淡出',
             showLyrics: '显示歌词',
+            bilingualLyrics: '双语歌词',
             centerLyrics: '居中歌词',
             progressBar: '进度条',
             controlsBar: '控制区',
@@ -327,6 +329,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             lightMode: '淺色模式',
             idleFade: '閒置淡出',
             showLyrics: '顯示歌詞',
+            bilingualLyrics: '雙語歌詞',
             centerLyrics: '置中歌詞',
             progressBar: '進度條',
             controlsBar: '控制列',
@@ -378,6 +381,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         showFont: 'lyrics-overlay-showfont',
         showVol: 'lyrics-overlay-showvol',
         showLyrics: 'lyrics-overlay-showlyrics',
+        showTranslation: 'lyrics-overlay-showtranslation',
         showShuffle: 'lyrics-overlay-showshuffle',
         showRepeat: 'lyrics-overlay-showrepeat',
         showLike: 'lyrics-overlay-showlike',
@@ -558,11 +562,15 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     let pipSessionId = 0;
     let currentLyrics = null;
     let currentTrackUri = null;
+    // The official lyrics a provider's bilingual copy replaced, so the switch can
+    // put them back.
+    let officialLyricsBackup = null;
     let updateIntervalId = null;
     let fontSize = CONFIG.defaultFontSize;
     let showFontSlider = false;
     let showVolumeSlider = true;
     let showLyrics = true;
+    let showTranslation = true;
     let showShuffleBtn = true;
     let showRepeatBtn = true;
     let showLikeBtn = true;
@@ -592,6 +600,10 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     let currentLyricsFilteredLines = [];
     let currentLyricElements = [];
     let lastActiveLyricIndex = -1;
+    // The line the list was last scrolled to. Scrolling again for the same line
+    // restarts the smooth animation ten times a second, which is what made the
+    // list crawl and stutter between two lines.
+    let lastScrolledLyric = null;
     let lastIsPlaying = null;
     let lastShuffle = null;
     let lastRepeatMode = null;
@@ -607,6 +619,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     // `get`/`set` reach the state variable it owns. Order is the panel order.
     const PREF_DEFS = [
         { id: 'Lyrics', label: 'showLyrics', storage: STORAGE_KEYS.showLyrics, kind: 'collapse', get: () => showLyrics, set: (v) => { showLyrics = v; } },
+        { id: 'Translation', label: 'bilingualLyrics', storage: STORAGE_KEYS.showTranslation, kind: 'translation', get: () => showTranslation, set: (v) => { showTranslation = v; } },
         { id: 'Center', label: 'centerLyrics', storage: STORAGE_KEYS.centerLyrics, kind: 'center', get: () => centerLyrics, set: (v) => { centerLyrics = v; } },
         { id: 'Shuffle', label: 'shuffleButton', storage: STORAGE_KEYS.showShuffle, kind: 'hide', get: () => showShuffleBtn, set: (v) => { showShuffleBtn = v; } },
         { id: 'Repeat', label: 'repeatButton', storage: STORAGE_KEYS.showRepeat, kind: 'hide', get: () => showRepeatBtn, set: (v) => { showRepeatBtn = v; } },
@@ -621,6 +634,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     // The PiP element each switch shows or hides.
     const PREF_TARGETS = {
         Lyrics: 'lyricsContainer',
+        Translation: 'lyricsContainer',
         Center: 'lyricsContainer',
         Shuffle: 'shuffleBtn',
         Repeat: 'repeatBtn',
@@ -636,8 +650,34 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         const el = ui?.[PREF_TARGETS[pref.id]];
         if (!el) return;
         if (pref.kind === 'center') el.classList.toggle('centered', value);
-        else if (pref.kind === 'collapse') setCollapsed(el, !value);
+        else if (pref.kind === 'translation') {
+            el.classList.toggle('hide-translations', !value);
+            syncTranslationSource(value);
+        } else if (pref.kind === 'collapse') setCollapsed(el, !value);
         else setHidden(el, !value);
+    }
+
+    // The bilingual switch decides which copy the lyrics come from, not only what
+    // is drawn: with it off the official lyrics are kept, a provider copy that had
+    // already replaced them is put back, and no new replacement runs.
+    function syncTranslationSource(enabled) {
+        const backup = officialLyricsBackup;
+
+        if (!enabled) {
+            if (!backup || backup.uri !== currentTrackUri) return;
+            officialLyricsBackup = null;
+
+            const official = backup.lyrics;
+            // Enabling the switch again has to be able to run the pass anew.
+            official.translationChecked = false;
+            writeLyricsCache(currentTrackUri, official);
+            renderLyrics(official, { preserveScroll: true });
+            return;
+        }
+
+        if (currentLyrics?.official && !currentLyrics.translationChecked) {
+            fillBilingualFromProvider(currentTrackUri, getTrackMetadata(), lyricsRequestId, currentLyrics);
+        }
     }
 
     // Load saved settings
@@ -1551,7 +1591,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             padding: 5px 0;
             color: var(--text);
             opacity: var(--lyric-base-opacity);
-            transition: all 0.2s ease;
+            /* Named properties only: transitioning all also animated font-size. */
+            transition: opacity 0.25s ease, color 0.25s ease,
+                transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), text-shadow 0.35s ease;
             cursor: default;
             line-height: 1.35;
             transform-origin: left center;
@@ -1562,6 +1604,10 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             font-size: 0.92em;
             opacity: 0.78;
             margin-top: 2px;
+        }
+
+        .lyrics-wrap.hide-translations .lyric-translation {
+            display: none;
         }
 
         .lyric.active .lyric-translation {
@@ -1581,7 +1627,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             opacity: 1;
             color: var(--accent);
             font-weight: 500;
-            transform: scale(1.02);
+            transform: translateY(-1px) scale(1.02);
             text-shadow: 0 0 20px var(--text-glow);
         }
 
@@ -2122,10 +2168,10 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         }
     }
 
-    // Providers run in parallel. A synced answer that also carries translations
-    // wins at once; a plain synced answer settles after a short grace window so a
-    // bilingual provider still has a chance; otherwise the best of what arrived
-    // before the deadline is used.
+    // Providers run in parallel. A bilingual answer settles at once when the
+    // official pass asked for one or a second provider confirms it; otherwise a
+    // short grace window gives the rest a chance; if none does, the best answer
+    // that arrived is used.
     function fetchFallbackLyrics(meta, signal, options = {}) {
         if (!meta?.title) return Promise.resolve(null);
 
@@ -2164,9 +2210,18 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                     .then(result => {
                         if (settled || !result?.lines?.length) return;
                         candidates.push(result);
-                        if (!result.synced || result.lines.length < 4) return;
-                        if (result.lines.some(line => line.translation)) finish();
-                        else if (!requireTranslations) startGrace();
+                        if (!result.synced || result.lines.length < MIN_CANDIDATE_LINES) return;
+
+                        // A bilingual answer is what the official pass waits for. With
+                        // no official lyrics it may only settle early once another
+                        // provider confirms the same text; otherwise the grace window
+                        // gives the remaining providers a chance to agree or disagree.
+                        const bilingual = result.lines.some(line => line.translation);
+                        if (bilingual && (requireTranslations || isConfirmedLyrics(result, candidates))) {
+                            finish();
+                        } else if (!requireTranslations) {
+                            startGrace();
+                        }
                     })
                     .catch(() => {})
                     .finally(() => {
@@ -2575,7 +2630,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     <style id="themeVars">${generateThemeVars(currentTheme, colorMode)}</style>
 </head>
 <body data-color-mode="${colorMode}">
-    <div class="lyrics-wrap ${showLyrics ? '' : 'collapsed'} ${centerLyrics ? 'centered' : ''}" id="lyricsContainer" role="list">
+    <div class="lyrics-wrap ${showLyrics ? '' : 'collapsed'} ${centerLyrics ? 'centered' : ''} ${showTranslation ? '' : 'hide-translations'}" id="lyricsContainer" role="list">
         <div class="status-msg">
             <div class="spinner"></div>
         </div>
@@ -2618,6 +2673,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 'toggleModeLabel',
                 'idleDelayLabel',
                 'toggleLyricsLabel',
+                'toggleTranslationLabel',
                 'toggleCenterLabel',
                 'toggleProgressLabel',
                 'toggleControlsLabel',
@@ -2714,6 +2770,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             toggleModeLabel,
             idleDelayLabel,
             toggleLyricsLabel,
+            toggleTranslationLabel,
             toggleCenterLabel,
             toggleProgressLabel,
             toggleControlsLabel,
@@ -2808,6 +2865,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 [toggleModeLabel, 'lightMode'],
                 [idleDelayLabel, 'idleFade'],
                 [toggleLyricsLabel, 'showLyrics'],
+                [toggleTranslationLabel, 'bilingualLyrics'],
                 [toggleCenterLabel, 'centerLyrics'],
                 [toggleProgressLabel, 'progressBar'],
                 [toggleControlsLabel, 'controlsBar'],
@@ -3781,6 +3839,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         stopSpinnerAnimation();
         container.innerHTML = lyricsHtml;
         currentLyricElements = Array.from(container.querySelectorAll('.lyric'));
+        lastScrolledLyric = null;
         lastActiveLyricIndex = -1;
 
         if (scrollAnchor) {
@@ -3852,15 +3911,16 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         lyricsRetryCount = 0;
         renderLyrics(lyrics);
 
-        // Official Spotify lyrics never carry translations. Recover the bilingual
-        // view in the background by matching third-party translation lines onto the
-        // official timeline; lines that match nothing simply stay official-only.
-        if (lyrics.official && !lyrics.translationChecked) {
-            fillOfficialTranslations(uri, trackMeta, requestId, lyrics);
+        // Official Spotify lyrics never carry translations. A provider's bilingual
+        // copy of the same song replaces them wholesale: its text and translations
+        // come from one timeline, so a translation cannot sit under the wrong line.
+        // With the bilingual switch off the official lyrics are kept as they are.
+        if (showTranslation && lyrics.official && !lyrics.translationChecked) {
+            fillBilingualFromProvider(uri, trackMeta, requestId, lyrics);
         }
     }
 
-    async function fillOfficialTranslations(uri, trackMeta, requestId, officialLyrics) {
+    async function fillBilingualFromProvider(uri, trackMeta, requestId, officialLyrics) {
         if (!officialLyrics?.synced || !officialLyrics.lines?.length) {
             officialLyrics.translationChecked = true;
             return;
@@ -3875,39 +3935,28 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             // narrows the chain for requireTranslations), and the official lines stay on
             // screen while they answer.
             const thirdParty = await fetchFallbackLyrics(trackMeta, controller.signal, { requireTranslations: true });
-            if (controller.signal.aborted || requestId !== lyricsRequestId || currentTrackUri !== uri) return;
+            // The switch may have been turned off, or another track loaded, while the
+            // provider was answering.
+            if (!showTranslation || controller.signal.aborted || requestId !== lyricsRequestId || currentTrackUri !== uri) {
+                return;
+            }
 
-            const translatedLines = thirdParty?.synced
-                ? thirdParty.lines.filter(line => hasTranslationText(line.translation))
-                : [];
-            if (!translatedLines.length) {
+            const bilingual =
+                thirdParty?.synced && thirdParty.lines.some(line => hasTranslationText(line.translation))
+                    ? thirdParty
+                    : null;
+
+            // Only a copy that shares the official text may take over; a search
+            // hit for another recording leaves the official lyrics alone.
+            if (!bilingual || !lyricsShareText(officialLyrics, bilingual)) {
                 officialLyrics.translationChecked = true;
                 return;
             }
 
-            // Sources timestamp the same song slightly differently, so allow a wider
-            // window than the 500ms used when merging an LRC with its own translation.
-            const merged = mergeBilingualLyrics(
-                officialLyrics,
-                {
-                    synced: true,
-                    lines: translatedLines.map(line => ({ startTime: line.startTime, text: line.translation }))
-                },
-                1000
-            );
+            officialLyricsBackup = { uri, lyrics: officialLyrics };
 
-            if (!merged.lines.some(line => hasTranslationText(line.translation))) {
-                officialLyrics.translationChecked = true;
-                return;
-            }
-
-            merged.official = true;
-            merged.translationChecked = true;
-            officialLyrics.translationChecked = true;
-
-            writeLyricsCache(uri, merged);
-            if (requestId !== lyricsRequestId || currentTrackUri !== uri) return;
-            renderLyrics(merged, { preserveScroll: true });
+            writeLyricsCache(uri, bilingual);
+            renderLyrics(bilingual, { preserveScroll: true });
         } catch (e) {
             // A missing translation must never affect the official lyrics.
         } finally {
@@ -4001,8 +4050,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         if (shouldScroll && lyrics.length) {
             const scrollIdx = activeIdx >= 0 ? activeIdx : 0;
             const target = lyrics[scrollIdx];
-            if (target) {
+            if (target && target !== lastScrolledLyric) {
                 target.scrollIntoView({ behavior: isPlaying || forceScroll ? 'smooth' : 'auto', block: 'center' });
+                lastScrolledLyric = target;
                 initialScrollPending = false;
             }
         }
@@ -4057,7 +4107,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         if (!line?.translation) return escapeHtml(line?.text || '');
         const base = escapeHtml(line.text || '');
         const trans = escapeHtml(line.translation || '');
-        return `${base}<br><span class="lyric-translation">${trans}</span>`;
+        // The translation is a block, so no <br> keeps the two lines from being
+        // separated by an empty line box.
+        return `${base}<span class="lyric-translation">${trans}</span>`;
     }
 
     function getTrackDurationMs(item = Spicetify.Player.data?.item) {

@@ -1389,10 +1389,6 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             border-color: var(--accent);
         }
 
-        .menu-action {
-            display: none;
-        }
-
         /* Controls */
         .controls {
             display: flex;
@@ -2592,18 +2588,8 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
 </html>`;
 
         // Build the HTML
-        const Templates = {
-            header: buildHeader,
-            settingsPanel: buildSettingsPanel,
-            themePicker: buildThemePicker,
-            footer: buildFooter,
-            progressRow: buildProgressRow,
-            controls: buildControls,
-            html: buildHtml,
-        };
-
         doc.open();
-        doc.write(Templates.html());
+        doc.write(buildHtml());
         doc.close();
 
         // Get elements
@@ -3481,12 +3467,14 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
 
         const track = data.item;
 
-        // Update track info
+        // Update track info. The loop runs ten times a second, so only touch the
+        // line when the song actually changed.
         if (trackLine) {
             const title = track.name || t('unknown');
             const artist = track.artists?.map(a => a.name).join(', ') || t('unknown');
-            trackLine.textContent = `${title} - ${artist}`;
-            trackLine.dataset.loading = 'false';
+            const line = `${title} - ${artist}`;
+            if (trackLine.textContent !== line) trackLine.textContent = line;
+            if (trackLine.dataset.loading !== 'false') trackLine.dataset.loading = 'false';
         }
 
         // Volume is not refreshed by the update loop, so update it here.

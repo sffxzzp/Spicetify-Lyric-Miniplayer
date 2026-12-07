@@ -1493,10 +1493,6 @@
             border-color: var(--accent);
         }
 
-        .menu-action {
-            display: none;
-        }
-
         /* Controls */
         .controls {
             display: flex;
@@ -2566,17 +2562,8 @@
     </div>
 </body>
 </html>`;
-      const Templates = {
-        header: buildHeader,
-        settingsPanel: buildSettingsPanel,
-        themePicker: buildThemePicker,
-        footer: buildFooter,
-        progressRow: buildProgressRow,
-        controls: buildControls,
-        html: buildHtml
-      };
       doc.open();
-      doc.write(Templates.html());
+      doc.write(buildHtml());
       doc.close();
       const ui = {
         doc,
@@ -3359,8 +3346,9 @@
       if (trackLine) {
         const title = track.name || t("unknown");
         const artist = track.artists?.map((a) => a.name).join(", ") || t("unknown");
-        trackLine.textContent = `${title} - ${artist}`;
-        trackLine.dataset.loading = "false";
+        const line = `${title} - ${artist}`;
+        if (trackLine.textContent !== line) trackLine.textContent = line;
+        if (trackLine.dataset.loading !== "false") trackLine.dataset.loading = "false";
       }
       updatePipVolume();
       if (track.uri !== currentTrackUri) {

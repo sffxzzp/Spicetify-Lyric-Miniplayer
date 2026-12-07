@@ -71,18 +71,40 @@ function normalizeLyricText(text) {
         .replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
+function joinedLyricText(lyrics) {
+    return normalizeLyricText((lyrics?.lines || []).map(line => line?.text).join(' '));
+}
+
+function countTrigrams(text) {
+    const grams = new Map();
+    for (let i = 0; i + 3 <= text.length; i++) {
+        const gram = text.slice(i, i + 3);
+        grams.set(gram, (grams.get(gram) || 0) + 1);
+    }
+    return grams;
+}
+
 // Whether a candidate describes the same lyrics as the official copy: used
 // before a provider's bilingual version is allowed to replace them, so a search
-// hit for a different recording cannot take the screen over.
+// hit for a different recording cannot take the screen over. Sources break and
+// spell the same song differently from line to line, so lines cannot be
+// compared one by one; the running text, however, hardly ever overlaps another
+// song's. The score is the Dice coefficient of the two texts' character
+// trigrams, which still holds when a source splits or joins lines differently.
 export function lyricsShareText(baseLyrics, candidate, minimumShare = 0.5) {
-    const baseKeys = new Set(
-        (baseLyrics?.lines || []).map(line => normalizeLyricText(line?.text)).filter(Boolean)
-    );
-    const candidateKeys = (candidate?.lines || []).map(line => normalizeLyricText(line?.text)).filter(Boolean);
+    const base = joinedLyricText(baseLyrics);
+    const other = joinedLyricText(candidate);
 
-    if (!baseKeys.size || !candidateKeys.length) return false;
-    const shared = candidateKeys.filter(key => baseKeys.has(key)).length;
-    return shared / candidateKeys.length >= minimumShare;
+    if (!base || !other) return false;
+    if (base.length < 3 || other.length < 3) return base === other;
+
+    const baseGrams = countTrigrams(base);
+    let shared = 0;
+    for (const [gram, count] of countTrigrams(other)) {
+        const available = baseGrams.get(gram);
+        if (available) shared += Math.min(available, count);
+    }
+    return (2 * shared) / (base.length - 2 + other.length - 2) >= minimumShare;
 }
 
 export function mergeBilingualLyrics(baseLyrics, translationLyrics, toleranceMs = 500) {

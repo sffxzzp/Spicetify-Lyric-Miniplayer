@@ -10,11 +10,28 @@ const lyrics = (...texts) => ({
     lines: texts.map((text, index) => ({ startTime: index * 2000, text })),
 });
 
-test('a copy of the same lyrics is accepted', () => {
-    const base = lyrics('First line', 'Second line', 'Third line');
-    const candidate = lyrics('First line', 'Second line', 'Third line');
+const SONG = [
+    'When I find myself in times of trouble',
+    'Mother Mary comes to me',
+    'Speaking words of wisdom, let it be',
+    'And in my hour of darkness',
+    'She is standing right in front of me',
+    'Speaking words of wisdom, let it be',
+];
 
-    assert.equal(lyricsShareText(base, candidate), true);
+test('a copy of the same lyrics is accepted', () => {
+    assert.equal(lyricsShareText(lyrics(...SONG), lyrics(...SONG)), true);
+});
+
+test('a copy that splits the lines differently is still the same song', () => {
+    const split = lyrics(
+        'When I find myself in times of trouble Mother Mary comes to me',
+        'Speaking words of wisdom, let it be',
+        'And in my hour of darkness she is standing right in front of me',
+        'Speaking words of wisdom, let it be',
+    );
+
+    assert.equal(lyricsShareText(lyrics(...SONG), split), true);
 });
 
 test('case, punctuation and spacing do not count as a different song', () => {
@@ -25,58 +42,53 @@ test('case, punctuation and spacing do not count as a different song', () => {
 });
 
 test('timings do not matter, and extra lines are tolerated', () => {
-    const base = lyrics('First line', 'Second line');
     const candidate = {
         synced: true,
         lines: [
-            { startTime: 9000, text: 'First line' },
-            { startTime: 13000, text: 'Second line' },
-            { startTime: 17000, text: 'An extra line the official copy does not have' },
+            { startTime: 9000, text: SONG[0] },
+            { startTime: 13000, text: SONG[1] },
+            ...SONG.slice(2).map((text, index) => ({ startTime: 17000 + index * 2000, text })),
+            { startTime: 30000, text: 'Lyrics by: John Lennon, Paul McCartney' },
         ],
     };
 
-    assert.equal(lyricsShareText(base, candidate), true);
+    assert.equal(lyricsShareText(lyrics(...SONG), candidate), true);
 });
 
 test('a copy of another recording is rejected', () => {
-    const base = lyrics('First line', 'Second line', 'Third line');
-    const candidate = lyrics('A different song entirely', 'With its own words', 'And its own chorus');
+    const candidate = lyrics(
+        'A different song entirely',
+        'With its own words',
+        'And its own chorus',
+        'Nothing here is shared',
+    );
 
-    assert.equal(lyricsShareText(base, candidate), false);
+    assert.equal(lyricsShareText(lyrics(...SONG), candidate), false);
 });
 
 test('a different version that only shares the chorus is rejected', () => {
-    const base = lyrics(
-        'First line',
-        'Second line',
-        'Chorus line',
-        'Fourth line',
-        'Fifth line',
-        'Sixth line',
-    );
     const live = lyrics(
-        'A live version intro',
-        'Some other words',
-        'Chorus line',
-        'More other words',
-        'And more',
-        'Outro',
+        'A live version intro with some talking',
+        'Some other words the studio cut never had',
+        'And a completely different verse here',
+        'Speaking words of wisdom, let it be',
+        'An improvised outro',
+        'Thank you, good night',
     );
 
-    assert.equal(lyricsShareText(base, live), false, 'two shared lines out of six is not the same recording');
+    assert.equal(lyricsShareText(lyrics(...SONG), live), false, 'one shared line out of six is not the same recording');
 });
 
 test('a same-song copy with one reworded line is still accepted', () => {
-    const base = lyrics('First line', 'Second line', 'Third line', 'Fourth line');
-    const candidate = lyrics('First line', 'Second line', 'Third line', 'Fourth line (remastered)');
+    const candidate = lyrics(...SONG.slice(0, 5), 'Speaking words of wisdom, let it be (remastered)');
 
-    assert.equal(lyricsShareText(base, candidate), true);
+    assert.equal(lyricsShareText(lyrics(...SONG), candidate), true);
 });
 
 test('nothing comparable is rejected', () => {
-    const base = lyrics('First line');
+    const base = lyrics(...SONG);
 
     assert.equal(lyricsShareText(base, lyrics()), false);
-    assert.equal(lyricsShareText(lyrics(), lyrics('First line')), false);
-    assert.equal(lyricsShareText(base, lyrics('♪')), false);
+    assert.equal(lyricsShareText(lyrics(), base), false);
+    assert.equal(lyricsShareText(base, lyrics('♪', '…')), false);
 });

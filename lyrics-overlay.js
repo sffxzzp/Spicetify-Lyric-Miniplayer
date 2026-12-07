@@ -53,14 +53,29 @@
   function normalizeLyricText(text) {
     return String(text || "").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
   }
+  function joinedLyricText(lyrics) {
+    return normalizeLyricText((lyrics?.lines || []).map((line) => line?.text).join(" "));
+  }
+  function countTrigrams(text) {
+    const grams = /* @__PURE__ */ new Map();
+    for (let i = 0; i + 3 <= text.length; i++) {
+      const gram = text.slice(i, i + 3);
+      grams.set(gram, (grams.get(gram) || 0) + 1);
+    }
+    return grams;
+  }
   function lyricsShareText(baseLyrics, candidate, minimumShare = 0.5) {
-    const baseKeys = new Set(
-      (baseLyrics?.lines || []).map((line) => normalizeLyricText(line?.text)).filter(Boolean)
-    );
-    const candidateKeys = (candidate?.lines || []).map((line) => normalizeLyricText(line?.text)).filter(Boolean);
-    if (!baseKeys.size || !candidateKeys.length) return false;
-    const shared = candidateKeys.filter((key) => baseKeys.has(key)).length;
-    return shared / candidateKeys.length >= minimumShare;
+    const base = joinedLyricText(baseLyrics);
+    const other = joinedLyricText(candidate);
+    if (!base || !other) return false;
+    if (base.length < 3 || other.length < 3) return base === other;
+    const baseGrams = countTrigrams(base);
+    let shared = 0;
+    for (const [gram, count] of countTrigrams(other)) {
+      const available = baseGrams.get(gram);
+      if (available) shared += Math.min(available, count);
+    }
+    return 2 * shared / (base.length - 2 + other.length - 2) >= minimumShare;
   }
   function mergeBilingualLyrics(baseLyrics, translationLyrics, toleranceMs = 500) {
     if (!baseLyrics?.lines?.length || !translationLyrics?.lines?.length) return baseLyrics;

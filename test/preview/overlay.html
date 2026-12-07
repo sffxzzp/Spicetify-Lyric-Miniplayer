@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Lyric Miniplayer - visual fixture</title>
+    <style>
+        html, body { margin: 0; height: 100%; background: #111318; }
+    </style>
+</head>
+<body>
+<div id="global-nav-bar"><button data-testid="user-widget-link">profile</button></div>
+<script>
+    // A minimal stand-in for Spotify, so the real built extension can boot and
+    // render into this very page (requestWindow resolves with this window).
+    (() => {
+        const params = new URLSearchParams(location.search);
+        const store = new Map();
+        if (params.get('mode')) store.set('lyrics-overlay-colormode', params.get('mode'));
+        if (params.get('theme')) store.set('lyrics-overlay-theme', params.get('theme'));
+        if (params.get('font')) store.set('lyrics-overlay-fontsize', params.get('font'));
+
+        const lines = [
+            ['夜曲', 'Nocturne'],
+            ['一群嗜血的蚂蚁 被腐肉所吸引', 'A swarm of bloodthirsty ants, drawn to the carrion'],
+            ['我面无表情 看孤独的风景', 'I look at the lonely scenery without expression'],
+            ['失去你 爱恨开始分明', 'Losing you, love and hate finally become distinct'],
+            ['失去你 还有什么事好关心', 'Losing you, what else is there to care about'],
+            ['当鸽子不再象征和平', 'When the dove no longer stands for peace'],
+            ['我终于被提醒 广场上喂食的是秃鹰', 'I am finally reminded: it is vultures that feed in the square'],
+            ['我用漂亮的押韵 形容被掠夺一空的爱情', 'I describe the plundered love with beautiful rhymes'],
+            ['啊 乌云开始遮蔽 夜色不干净', 'The clouds begin to cover, the night is not clean'],
+            ['公园里 葬礼的回音 在漫天飞行', "Echoes of a funeral in the park fly across the sky"],
+            ['送你的白色玫瑰 在纯黑的环境凋零', 'The white roses I gave you wither in the pure black'],
+            ['乌鸦在树枝上诡异得很安静', 'The crows on the branches are eerily quiet'],
+        ];
+
+        const track = {
+            uri: 'spotify:track:preview01',
+            name: '夜曲',
+            artists: [{ name: '周杰伦' }],
+            album: { name: '十一月的萧邦' },
+            duration: { milliseconds: 226000 },
+        };
+
+        const listeners = {};
+        window.Spicetify = {
+            Player: {
+                data: { item: track, isPaused: false, duration: track.duration, repeat: 0 },
+                addEventListener: (event, handler) => (listeners[event] = listeners[event] || []).push(handler),
+                getVolume: () => 0.62,
+                getDuration: () => 226000,
+                getProgress: () => Number(params.get('progress') ?? 26000),
+                isPlaying: () => true,
+                getHeart: () => true,
+                getShuffle: () => false,
+                getRepeat: () => 1,
+                back: () => {},
+                next: () => {},
+                togglePlay: () => {},
+                toggleShuffle: () => {},
+                toggleHeart: () => {},
+                setVolume: () => {},
+                seek: () => {},
+            },
+            Platform: {
+                version: '1.2.3',
+                PlatformData: { app_platform: 'Linux' },
+                AuthorizationAPI: { getState: () => ({}) },
+                Lyrics: {
+                    getLyrics: async () => ({
+                        lines: lines.map(([text], index) => ({ startTimeMs: String(index * 4000), words: text })),
+                    }),
+                },
+            },
+            CosmosAsync: { get: async () => null },
+            LocalStorage: {
+                get: (key) => (store.has(key) ? store.get(key) : null),
+                set: (key, value) => store.set(key, String(value)),
+                remove: (key) => store.delete(key),
+            },
+            Topbar: {
+                Button: class {
+                    constructor(label, icon, onClick) {
+                        this.element = document.createElement('button');
+                        this.element.id = 'preview-topbar-button';
+                        document.body.appendChild(this.element);
+                        window.__previewButton = this;
+                        this.onClick = onClick;
+                    }
+                },
+            },
+            showNotification: () => {},
+        };
+        // Chrome ships the real Document PiP API, whose requestWindow needs user
+        // activation, so shadow it on the instance for the fixture.
+        window.__trace = { requestWindow: 0, open: 0 };
+        Object.defineProperty(window, 'documentPictureInPicture', {
+            configurable: true,
+            value: {
+                requestWindow: async () => {
+                    window.__trace.requestWindow += 1;
+                    return window;
+                },
+            },
+        });
+        const nativeOpen = window.open.bind(window);
+        window.open = (...args) => {
+            window.__trace.open += 1;
+            return nativeOpen(...args);
+        };
+    })();
+</script>
+<script src="/lyrics-overlay.js"></script>
+<script>
+    (() => {
+        const params = new URLSearchParams(location.search);
+        let attempts = 0;
+
+        const applyPanel = () => {
+            const panel = params.get('panel');
+            if (!panel) return;
+            document.getElementById('menuBtn')?.click();
+            if (panel === 'theme') {
+                setTimeout(() => document.getElementById('openThemePicker')?.click(), 60);
+            }
+        };
+
+        const open = () => {
+            if (!window.__previewButton) {
+                if (++attempts > 100) return;
+                setTimeout(open, 50);
+                return;
+            }
+            window.__previewButton.onClick()
+                .then(() => {
+                    setTimeout(applyPanel, 60);
+                    document.title = window.__previewError ? `error: ${window.__previewError}` : 'ready';
+                })
+                .catch((error) => {
+                    document.title = `error: ${error?.message || error}`;
+                });
+            window.__previewError = null;
+            window.addEventListener('error', (event) => {
+                window.__previewError = event.error?.stack || event.message;
+                document.title = `error: ${event.message}`;
+            });
+        };
+
+        // document.write() must not run while the fixture page is still parsing,
+        // otherwise part of the written markup can be missed.
+        const start = () => setTimeout(open, 60);
+        if (document.readyState === 'complete') start();
+        else window.addEventListener('load', start, { once: true });
+    })();
+</script>
+</body>
+</html>

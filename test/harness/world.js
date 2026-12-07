@@ -193,7 +193,13 @@ export async function createWorld(options = {}) {
         showNotification: () => {},
     };
 
-    win.documentPictureInPicture = { requestWindow: async () => win };
+    world.requestWindowOptions = null;
+    win.documentPictureInPicture = {
+        requestWindow: async (options) => {
+            world.requestWindowOptions = options;
+            return win;
+        },
+    };
 
     // jsdom leaves window.closed undefined, so record the close request instead.
     world.closeRequests = 0;

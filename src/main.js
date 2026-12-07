@@ -1651,7 +1651,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         }
 
         /* Progress */
-        .progress-row {
+        .mp-progress-row {
             display: flex;
             align-items: center;
             gap: 6px;
@@ -1663,7 +1663,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             app-region: no-drag;
         }
 
-        .progress-row.hidden {
+        .mp-progress-row.hidden {
             display: none;
         }
 
@@ -1677,7 +1677,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             height: 3px;
         }
 
-        .progress-time {
+        .mp-progress-time {
             font-size: 10px;
             color: var(--text-muted);
             min-width: 28px;
@@ -1685,7 +1685,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             font-variant-numeric: tabular-nums;
         }
 
-        .progress-bar {
+        .mp-progress-bar {
             position: relative;
             height: 3px;
             flex: 1;
@@ -1694,7 +1694,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             cursor: pointer;
         }
 
-        .progress-fill {
+        .mp-progress-fill {
             position: absolute;
             left: 0;
             top: 0;
@@ -1704,7 +1704,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             border-radius: 999px;
         }
 
-        .progress-thumb {
+        .mp-progress-thumb {
             position: absolute;
             top: 50%;
             left: 0%;
@@ -1825,7 +1825,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         .menu-select:focus-visible,
         .slider:focus-visible,
         .theme-item:focus-visible,
-        .progress-bar:focus-visible,
+        .mp-progress-bar:focus-visible,
         .menu-item[data-key-activate]:focus-visible,
         #volumeIconWrap:focus-visible {
             outline: 2px solid var(--accent);
@@ -2318,6 +2318,10 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 pipWindow = await window.documentPictureInPicture.requestWindow({
                     width: CONFIG.pipWidth,
                     height: CONFIG.pipHeight,
+                    // Some builds copy Spotify's style sheets into the PiP document
+                    // unless told otherwise, and the player's own .progress-bar then
+                    // overrides ours. This window is styled entirely by BASE_CSS.
+                    copyStyleSheets: false,
                 });
 
                 setupPipWindow(pipWindow);
@@ -2533,13 +2537,13 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         `;
 
         const buildProgressRow = () => `
-        <div class="progress-row ${hiddenClass(showProgressBar)}" id="progressRow">
-            <span class="progress-time" id="elapsedTime">0:00</span>
-            <div class="progress-bar" id="progressBar" tabindex="0" aria-label="${t('progressBar')}" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
-                <div class="progress-fill" id="progressFill"></div>
-                <div class="progress-thumb" id="progressThumb"></div>
+        <div class="mp-progress-row ${hiddenClass(showProgressBar)}" id="progressRow">
+            <span class="mp-progress-time" id="elapsedTime">0:00</span>
+            <div class="mp-progress-bar" id="progressBar" tabindex="0" aria-label="${t('progressBar')}" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+                <div class="mp-progress-fill" id="progressFill"></div>
+                <div class="mp-progress-thumb" id="progressThumb"></div>
             </div>
-            <span class="progress-time" id="totalTime">0:00</span>
+            <span class="mp-progress-time" id="totalTime">0:00</span>
         </div>
         `;
 

@@ -60,6 +60,16 @@ test('the extension boots and opens the overlay even before a track is playing',
     }
 });
 
+test('the overlay window is not given Spotify\'s style sheets', async () => {
+    const world = await createWorld();
+    try {
+        await world.open();
+        assert.equal(world.requestWindowOptions.copyStyleSheets, false, 'the player CSS would override the overlay');
+    } finally {
+        world.close();
+    }
+});
+
 test('the overlay exposes every element the settings panel drives', async () => {
     const world = await createWorld();
     try {

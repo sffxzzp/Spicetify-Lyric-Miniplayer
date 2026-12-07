@@ -683,10 +683,6 @@
     let pendingRepeatAt = 0;
     const REPEAT_PENDING_MS = 1e3;
     let lyricsStatus = null;
-    let spinnerActive = false;
-    let spinnerRafId = null;
-    let spinnerAngle = 0;
-    let spinnerLastTime = 0;
     let initialScrollPending = false;
     let suppressLyricScrollUntilNextLine = false;
     let followPausedByUser = false;
@@ -1952,10 +1948,21 @@
     }
     function yieldToUi() {
       return new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          resolve();
+        };
+        const fallback = setTimeout(finish, 100);
         if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(() => setTimeout(resolve, 0));
+          requestAnimationFrame(() => setTimeout(() => {
+            clearTimeout(fallback);
+            finish();
+          }, 0));
         } else {
-          setTimeout(resolve, 0);
+          clearTimeout(fallback);
+          finish();
         }
       });
     }
@@ -2404,12 +2411,6 @@
       lastProgressRatio = null;
       lyricsRetryCount = 0;
       lyricsLoadStartedAt = 0;
-      spinnerActive = false;
-      spinnerLastTime = 0;
-      if (spinnerRafId) {
-        cancelAnimationFrame(spinnerRafId);
-        spinnerRafId = null;
-      }
       const doc = win.document;
       const currentVolume = Math.round((Spicetify.Player.getVolume() || 0) * 100);
       const hiddenClass = (visible) => visible ? "" : "hidden";
@@ -3532,46 +3533,17 @@
       setLyricsStatus(lyricsStatus);
     }
     function startSpinnerAnimation() {
-      const ui = getPipUi();
-      if (!ui) return;
-      spinnerActive = true;
-      const spinner = ui.doc.querySelector(".spinner");
+      const spinner = getPipUi()?.doc?.querySelector(".spinner");
       if (!spinner) return;
       spinner.classList.remove("spinning");
       void spinner.offsetWidth;
       spinner.classList.add("spinning");
-      if (spinnerRafId) return;
-      spinnerLastTime = 0;
-      const tick = (time) => {
-        if (!spinnerActive) {
-          spinnerRafId = null;
-          return;
-        }
-        if (spinnerLastTime) {
-          const delta = time - spinnerLastTime;
-          spinnerAngle = (spinnerAngle + delta * 360 / 700) % 360;
-        }
-        spinnerLastTime = time;
-        const currentSpinner = ui.doc.querySelector(".spinner");
-        if (currentSpinner) {
-          currentSpinner.style.transform = `rotate(${spinnerAngle}deg)`;
-        }
-        spinnerRafId = requestAnimationFrame(tick);
-      };
-      spinnerRafId = requestAnimationFrame(tick);
     }
     function stopSpinnerAnimation() {
-      spinnerActive = false;
-      if (spinnerRafId) {
-        cancelAnimationFrame(spinnerRafId);
-        spinnerRafId = null;
-      }
-      const ui = getPipUi();
-      const spinner = ui?.doc?.querySelector(".spinner");
-      if (spinner) {
-        spinner.classList.remove("spinning");
-        spinner.style.transform = "";
-      }
+      const spinner = getPipUi()?.doc?.querySelector(".spinner");
+      if (!spinner) return;
+      spinner.classList.remove("spinning");
+      spinner.style.transform = "";
     }
     function clearLyricsRetry() {
       if (lyricsRetryTimer) {

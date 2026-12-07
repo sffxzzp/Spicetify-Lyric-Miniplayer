@@ -577,10 +577,6 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     let pendingRepeatAt = 0;
     const REPEAT_PENDING_MS = 1000;
     let lyricsStatus = null;
-    let spinnerActive = false;
-    let spinnerRafId = null;
-    let spinnerAngle = 0;
-    let spinnerLastTime = 0;
     let initialScrollPending = false;
     let suppressLyricScrollUntilNextLine = false;
     // Set when the listener scrolls the list by hand. The follow loop keeps its
@@ -1859,12 +1855,27 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         return { title, artist, album, durationMs };
     }
 
+    // Give the browser a chance to paint the spinner before the network work.
+    // A window that is covered or in the background stops producing frames, so
+    // waiting for one there would leave every load stuck until the track times
+    // out; the timer guarantees this always settles.
     function yieldToUi() {
         return new Promise(resolve => {
+            let settled = false;
+            const finish = () => {
+                if (settled) return;
+                settled = true;
+                resolve();
+            };
+            const fallback = setTimeout(finish, 100);
             if (typeof requestAnimationFrame === 'function') {
-                requestAnimationFrame(() => setTimeout(resolve, 0));
+                requestAnimationFrame(() => setTimeout(() => {
+                    clearTimeout(fallback);
+                    finish();
+                }, 0));
             } else {
-                setTimeout(resolve, 0);
+                clearTimeout(fallback);
+                finish();
             }
         });
     }
@@ -2417,15 +2428,6 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         lastProgressRatio = null;
         lyricsRetryCount = 0;
         lyricsLoadStartedAt = 0;
-        // Drop any animation frame left behind by a previous session so the new
-        // spinner is not stalled by a stale rAF handle.
-        spinnerActive = false;
-        spinnerLastTime = 0;
-        if (spinnerRafId) {
-            cancelAnimationFrame(spinnerRafId);
-            spinnerRafId = null;
-        }
-
         const doc = win.document;
         const currentVolume = Math.round((Spicetify.Player.getVolume() || 0) * 100);
 
@@ -3687,48 +3689,21 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         setLyricsStatus(lyricsStatus);
     }
 
+    // The ring is rotated by its CSS animation. Driving it from a frame loop
+    // meant it froze as soon as the Spotify window went behind another one.
     function startSpinnerAnimation() {
-        const ui = getPipUi();
-        if (!ui) return;
-        spinnerActive = true;
-        const spinner = ui.doc.querySelector('.spinner');
+        const spinner = getPipUi()?.doc?.querySelector('.spinner');
         if (!spinner) return;
         spinner.classList.remove('spinning');
         void spinner.offsetWidth;
         spinner.classList.add('spinning');
-        if (spinnerRafId) return;
-        spinnerLastTime = 0;
-        const tick = (time) => {
-            if (!spinnerActive) {
-                spinnerRafId = null;
-                return;
-            }
-            if (spinnerLastTime) {
-                const delta = time - spinnerLastTime;
-                spinnerAngle = (spinnerAngle + (delta * 360) / 700) % 360;
-            }
-            spinnerLastTime = time;
-            const currentSpinner = ui.doc.querySelector('.spinner');
-            if (currentSpinner) {
-                currentSpinner.style.transform = `rotate(${spinnerAngle}deg)`;
-            }
-            spinnerRafId = requestAnimationFrame(tick);
-        };
-        spinnerRafId = requestAnimationFrame(tick);
     }
 
     function stopSpinnerAnimation() {
-        spinnerActive = false;
-        if (spinnerRafId) {
-            cancelAnimationFrame(spinnerRafId);
-            spinnerRafId = null;
-        }
-        const ui = getPipUi();
-        const spinner = ui?.doc?.querySelector('.spinner');
-        if (spinner) {
-            spinner.classList.remove('spinning');
-            spinner.style.transform = '';
-        }
+        const spinner = getPipUi()?.doc?.querySelector('.spinner');
+        if (!spinner) return;
+        spinner.classList.remove('spinning');
+        spinner.style.transform = '';
     }
 
     function clearLyricsRetry() {

@@ -60,6 +60,18 @@ test('the extension boots and opens the overlay even before a track is playing',
     }
 });
 
+test('lyrics still load while the window produces no animation frames', async () => {
+    const world = await createWorld({ official: makeLines(12) });
+    try {
+        // A covered Spotify window stops its rAF loop; loading must not wait on it.
+        world.win.requestAnimationFrame = () => 0;
+        await world.open();
+        await waitFor(() => world.doc.querySelectorAll('.lyric').length === 12, { label: 'lyrics with a paused window' });
+    } finally {
+        world.close();
+    }
+});
+
 test('the overlay window is not given Spotify\'s style sheets', async () => {
     const world = await createWorld();
     try {

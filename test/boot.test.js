@@ -129,7 +129,7 @@ test('light mode writes light colours into the variables block', async () => {
         assert.ok(luminance(lightText) < 0.5, `light text should be dark, got ${lightText}`);
         assert.ok(lightSettingsBg, '--settings-bg must resolve in light mode too');
         assert.notEqual(lightSettingsBg, darkSettingsBg);
-        assert.equal(world.byId('toggleMode').getAttribute('aria-checked'), 'true');
+        assert.equal(world.byId('toggleModeItem').getAttribute('aria-checked'), 'true');
 
         world.fire(world.byId('toggleModeItem'));
         assert.equal(cssVar(world, '--text'), darkText);
@@ -151,7 +151,7 @@ test('each display switch flips its element and survives an extension restart', 
             const expected = !pref.defaultOn;
             assert.equal(first.storage.get(pref.storage), String(expected), `${pref.storage} should store ${expected}`);
             expectPrefClass(first, pref, expected);
-            assert.equal(first.byId(`toggle${pref.id}`).getAttribute('aria-checked'), String(expected));
+            assert.equal(first.byId(pref.item).getAttribute('aria-checked'), String(expected));
         }
 
         // Same storage, brand new client: the saved state has to come back.

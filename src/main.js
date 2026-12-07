@@ -449,10 +449,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         el.classList.toggle('collapsed', collapsed);
     }
 
-    function setToggleState(toggle, on) {
-        if (!toggle) return;
-        toggle.classList.toggle('on', on);
-        toggle.setAttribute('aria-checked', on ? 'true' : 'false');
+    function setToggleState(item, knob, on) {
+        if (item) item.setAttribute('aria-checked', on ? 'true' : 'false');
+        if (knob) knob.classList.toggle('on', on);
     }
 
     function setAriaExpanded(el, expanded) {
@@ -470,7 +469,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         item.onclick = () => {
             const next = !get();
             set(next);
-            setToggleState(toggle, next);
+            setToggleState(item, toggle, next);
             if (apply) apply(next);
             if (storageKey) safeSet(storageKey, next);
         };
@@ -1815,6 +1814,24 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             min-width: 28px;
             text-align: right;
         }
+
+        /* Keyboard focus - the sliders and switches are custom, so give them a ring */
+        .ctrl-btn:focus-visible,
+        .header-btn:focus-visible,
+        .menu-btn:focus-visible,
+        .close-btn:focus-visible,
+        .settings-close:focus-visible,
+        .theme-picker-back:focus-visible,
+        .theme-btn:focus-visible,
+        .menu-select:focus-visible,
+        .slider:focus-visible,
+        .theme-item:focus-visible,
+        .progress-bar:focus-visible,
+        .menu-item[data-key-activate]:focus-visible,
+        #volumeIconWrap:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 2px;
+        }
     `;
 
     // ==================== LYRICS FETCHING ====================
@@ -2352,7 +2369,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
 
     function generateThemeMenuItems() {
         return Object.entries(THEMES).map(([key, theme]) =>
-            `<div class="theme-item ${key === currentTheme ? 'active' : ''}" data-theme="${key}">
+            `<div class="theme-item ${key === currentTheme ? 'active' : ''}" data-theme="${key}" role="button" tabindex="0" aria-pressed="${key === currentTheme ? 'true' : 'false'}" data-key-activate>
                 <span class="theme-swatch" style="background: ${theme.bg};">
                     <span class="theme-swatch-light" style="background: ${theme.lightBg || theme.bg};"></span>
                     <span class="theme-accent" style="background: ${theme.accent};"></span>
@@ -2412,9 +2429,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         const hiddenClass = (visible) => (visible ? '' : 'hidden');
         const collapsedClass = (expanded) => (expanded ? '' : 'collapsed');
         const toggleItem = (itemId, labelId, labelKey, toggleId, isOn) => `
-            <div class="menu-item" id="${itemId}" aria-label="${t(labelKey)}">
+            <div class="menu-item" id="${itemId}" aria-label="${t(labelKey)}" role="switch" tabindex="0" aria-checked="${isOn ? 'true' : 'false'}" data-key-activate>
                 <span class="menu-item-label" id="${labelId}">${t(labelKey)}</span>
-                <div class="menu-toggle ${isOn ? 'on' : ''}" id="${toggleId}" role="switch" aria-checked="${isOn ? 'true' : 'false'}"></div>
+                <div class="menu-toggle ${isOn ? 'on' : ''}" id="${toggleId}" aria-hidden="true"></div>
             </div>
         `;
         const controlButton = (id, titleKey, svg, extraClass = '') => `
@@ -2468,9 +2485,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 <div class="menu-divider"></div>
 
                 <div class="menu-section-title" id="appearanceTitle">${t('appearance')}</div>
-                <div class="menu-item" id="toggleModeItem" aria-label="${t('lightMode')}">
+                <div class="menu-item" id="toggleModeItem" aria-label="${t('lightMode')}" role="switch" tabindex="0" aria-checked="${colorMode === 'light' ? 'true' : 'false'}" data-key-activate>
                     <span class="menu-item-label" id="toggleModeLabel">${t('lightMode')}</span>
-                    <div class="menu-toggle ${colorMode === 'light' ? 'on' : ''}" id="toggleMode" role="switch" aria-checked="${colorMode === 'light' ? 'true' : 'false'}"></div>
+                    <div class="menu-toggle ${colorMode === 'light' ? 'on' : ''}" id="toggleMode" aria-hidden="true"></div>
                 </div>
                 <div class="menu-item" id="idleDelayItem">
                     <span class="menu-item-label" id="idleDelayLabel">${t('idleFade')}</span>
@@ -2507,7 +2524,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 <span class="value-display" id="fontValue">${fontSize}px</span>
             </div>
             <div class="footer-row ${collapsedClass(showVolumeSlider)}" id="volumeRow">
-                <div id="volumeIconWrap" aria-label="${t('volumeSlider')}">
+                <div id="volumeIconWrap" role="button" tabindex="0" data-key-activate aria-label="${t('volumeSlider')}">
                     ${getVolumeIconSvg(currentVolume)}
                 </div>
                 <input type="range" class="slider" id="volumeSlider" min="0" max="100" value="${currentVolume}" aria-label="${t('volumeSlider')}">
@@ -2519,7 +2536,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         const buildProgressRow = () => `
         <div class="progress-row ${hiddenClass(showProgressBar)}" id="progressRow">
             <span class="progress-time" id="elapsedTime">0:00</span>
-            <div class="progress-bar" id="progressBar" aria-label="${t('progressBar')}" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
+            <div class="progress-bar" id="progressBar" tabindex="0" aria-label="${t('progressBar')}" role="slider" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0">
                 <div class="progress-fill" id="progressFill"></div>
                 <div class="progress-thumb" id="progressThumb"></div>
             </div>
@@ -2940,6 +2957,117 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             resetIdleTimer();
         }
 
+        function setPanelState({ settingsOpen, themeOpen }) {
+            if (settingsPanel) {
+                settingsPanel.classList.toggle('open', settingsOpen);
+                setAriaHidden(settingsPanel, !settingsOpen);
+            }
+            if (themePicker) {
+                themePicker.classList.toggle('open', themeOpen);
+                setAriaHidden(themePicker, !themeOpen);
+            }
+            if (menuBtn) setAriaExpanded(menuBtn, settingsOpen || themeOpen);
+            chrome.classList.toggle('settings-open', settingsOpen || themeOpen);
+        }
+
+        function closePanels() {
+            setPanelState({ settingsOpen: false, themeOpen: false });
+            if (menuBtn) menuBtn.focus();
+        }
+
+        function isPanelOpen() {
+            return Boolean(
+                (settingsPanel && settingsPanel.classList.contains('open')) ||
+                (themePicker && themePicker.classList.contains('open')),
+            );
+        }
+
+        function togglePlayback() {
+            Spicetify.Player.togglePlay();
+            lastIsPlaying = null;
+            setTimeout(updatePipPlayButton, 120);
+        }
+
+        function seekBy(deltaMs) {
+            const durationMs = getTrackDurationMs();
+            const progressMs = Spicetify.Player.getProgress() || 0;
+            const limit = durationMs > 0 ? durationMs : progressMs + Math.max(0, deltaMs);
+            const next = Math.max(0, Math.min(limit, progressMs + deltaMs));
+            if (next === progressMs) return;
+            Spicetify.Player.seek(Math.round(next));
+            lastProgressSecond = null;
+            lastProgressRatio = null;
+            updatePipProgress();
+        }
+
+        function nudgeVolume(delta) {
+            const current = Math.round((Spicetify.Player.getVolume() || 0) * 100);
+            const next = Math.max(0, Math.min(100, current + delta));
+            if (next === current) return;
+            Spicetify.Player.setVolume(next / 100);
+            lastVolume = next;
+            if (volumeSlider) volumeSlider.value = String(next);
+            if (volumePercent) volumePercent.textContent = `${next}%`;
+            if (volumeIconWrap) volumeIconWrap.innerHTML = getVolumeIconSvg(next);
+        }
+
+        function initKeyboard() {
+            // Enter/Space press the custom switches and theme rows.
+            on(doc, 'keydown', (e) => {
+                if (e.key === 'Escape') {
+                    if (e.defaultPrevented) return;
+                    // A focused select closes its own popup on the first Escape.
+                    if (e.target && e.target.closest && e.target.closest('select')) return;
+                    if (themePicker && themePicker.classList.contains('open')) {
+                        e.preventDefault();
+                        setPanelState({ settingsOpen: true, themeOpen: false });
+                        if (openThemePickerBtn) openThemePickerBtn.focus();
+                        return;
+                    }
+                    if (settingsPanel && settingsPanel.classList.contains('open')) {
+                        e.preventDefault();
+                        closePanels();
+                        return;
+                    }
+                    // Nothing else to dismiss: Escape closes the mini player.
+                    e.preventDefault();
+                    win.close();
+                    return;
+                }
+
+                if (e.key !== 'Enter' && e.key !== ' ' && e.key !== 'Spacebar') return;
+                if (e.metaKey || e.ctrlKey || e.altKey) return;
+                const row = e.target && e.target.closest ? e.target.closest('[data-key-activate]') : null;
+                if (!row) return;
+                e.preventDefault();
+                row.click();
+            });
+
+            // Playback shortcuts, only while nothing is being typed or edited.
+            on(doc, 'keydown', (e) => {
+                if (e.defaultPrevented || e.repeat) return;
+                if (e.metaKey || e.ctrlKey || e.altKey) return;
+                if (isPanelOpen()) return;
+                if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a[href]')) return;
+                if (e.key === ' ' || e.key === 'Spacebar') {
+                    e.preventDefault();
+                    togglePlayback();
+                } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    seekBy(-5000);
+                } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    seekBy(5000);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    nudgeVolume(5);
+                } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    nudgeVolume(-5);
+                }
+            });
+        }
+
         function initI18n() {
             on(languageSelect, 'change', (e) => {
                 const selected = e.target.value;
@@ -2952,25 +3080,13 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         }
 
         function initPanels() {
-            const setPanelState = ({ settingsOpen, themeOpen }) => {
-                if (settingsPanel) {
-                    settingsPanel.classList.toggle('open', settingsOpen);
-                    setAriaHidden(settingsPanel, !settingsOpen);
-                }
-                if (themePicker) {
-                    themePicker.classList.toggle('open', themeOpen);
-                    setAriaHidden(themePicker, !themeOpen);
-                }
-                if (menuBtn) setAriaExpanded(menuBtn, settingsOpen || themeOpen);
-                chrome.classList.toggle('settings-open', settingsOpen || themeOpen);
-            };
-
             onClick(closeBtn, () => win.close());
 
             onClick(menuBtn, (e) => {
                 e.stopPropagation();
                 setChromeHidden(false);
                 setPanelState({ settingsOpen: true, themeOpen: themePicker?.classList.contains('open') || false });
+                if (settingsClose) settingsClose.focus();
             });
 
             onClick(reloadMiniBtn, (e) => {
@@ -2998,10 +3114,12 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             onClick(openThemePickerBtn, () => {
                 setChromeHidden(false);
                 setPanelState({ settingsOpen: true, themeOpen: true });
+                if (themePickerBack) themePickerBack.focus();
             });
 
             onClick(themePickerBack, () => {
                 setPanelState({ settingsOpen: true, themeOpen: false });
+                if (openThemePickerBtn) openThemePickerBtn.focus();
             });
 
             bindWindowDrag(dragHeader, 'button, input, select, option, textarea, label, .menu-item');
@@ -3037,13 +3155,14 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
 
                     // Update active state
                     doc.querySelectorAll('.theme-item').forEach(item => {
-                        item.classList.toggle('active', item.dataset.theme === currentTheme);
+                        const active = item.dataset.theme === currentTheme;
+                        item.classList.toggle('active', active);
+                        item.setAttribute('aria-pressed', active ? 'true' : 'false');
                     });
 
                     // Close picker after selection
-                    themePicker.classList.remove('open');
-                    setAriaHidden(themePicker, true);
-                    setAriaExpanded(menuBtn, true);
+                    setPanelState({ settingsOpen: true, themeOpen: false });
+                    if (openThemePickerBtn) openThemePickerBtn.focus();
                 }
             };
 
@@ -3071,7 +3190,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
 
             onClick(toggleModeItem, () => {
                 colorMode = colorMode === 'light' ? 'dark' : 'light';
-                setToggleState(toggleMode, colorMode === 'light');
+                setToggleState(toggleModeItem, toggleMode, colorMode === 'light');
                 safeSet(STORAGE_KEYS.colorMode, colorMode);
                 themeVars.textContent = generateThemeVars(currentTheme, colorMode);
                 if (doc?.body) doc.body.dataset.colorMode = colorMode;
@@ -3088,11 +3207,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
 
         function initControls() {
             onClick(prevBtn, () => Spicetify.Player.back());
-            onClick(playBtn, () => {
-                Spicetify.Player.togglePlay();
-                lastIsPlaying = null;
-                setTimeout(updatePipPlayButton, 120);
-            });
+            onClick(playBtn, togglePlayback);
             onClick(nextBtn, () => Spicetify.Player.next());
             onClick(shuffleBtn, () => {
                 Spicetify.Player.toggleShuffle();
@@ -3272,6 +3387,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             initI18n,
             initPanels,
             initIdle,
+            initKeyboard,
             initThemePicker,
             initToggles,
             initControls,
@@ -3280,6 +3396,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 this.initI18n();
                 this.initPanels();
                 this.initIdle();
+                this.initKeyboard();
                 this.initThemePicker();
                 this.initToggles();
                 this.initControls();

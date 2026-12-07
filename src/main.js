@@ -583,6 +583,9 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
     let spinnerLastTime = 0;
     let initialScrollPending = false;
     let suppressLyricScrollUntilNextLine = false;
+    // Set when the listener scrolls the list by hand. The follow loop keeps its
+    // hands off until the active line is back on screen or they seek again.
+    let followPausedByUser = false;
     let lyricsRequestId = 0;
     let lyricsAbortController = null;
     let lyricsTranslationController = null;
@@ -3280,8 +3283,17 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 }
             });
 
+            on(lyricsContainer, 'wheel', () => {
+                followPausedByUser = true;
+            });
+
+            on(lyricsContainer, 'touchstart', () => {
+                followPausedByUser = true;
+            });
+
             on(lyricsContainer, 'mousedown', (e) => {
                 if (e.button !== 0) return;
+                followPausedByUser = true;
                 lyricsDrag.active = true;
                 lyricsDrag.moved = false;
                 lyricsDrag.startY = e.clientY;
@@ -3310,7 +3322,11 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 if (lyricsDrag.moved) return;
                 if (e.target.classList.contains('lyric')) {
                     const time = e.target.dataset.time;
-                    if (time) Spicetify.Player.seek(parseInt(time));
+                    if (time) {
+                        // Seeking is the listener asking for the lyrics again.
+                        followPausedByUser = false;
+                        Spicetify.Player.seek(parseInt(time));
+                    }
                 }
             });
 
@@ -3451,6 +3467,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         lastActiveLyricIndex = -1;
         initialScrollPending = false;
         suppressLyricScrollUntilNextLine = false;
+        followPausedByUser = false;
     }
 
     function updatePipContent() {
@@ -3997,6 +4014,15 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
             lastActiveLyricIndex = activeIdx;
         }
 
+        // Reading elsewhere is not a reason to be yanked back: only resume once
+        // the active line is on screen again.
+        if (followPausedByUser) {
+            const activeEl = activeIdx >= 0 ? lyrics[activeIdx] : null;
+            if (activeEl && isLineVisible(activeEl, ui.lyricsContainer)) {
+                followPausedByUser = false;
+            }
+        }
+
         // A scroll-preserving re-render keeps the list where it was until the song
         // actually moves on to another line.
         const followHeld = suppressLyricScrollUntilNextLine && !indexChanged && !forceScroll;
@@ -4004,7 +4030,7 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
         if (!skipScroll) suppressLyricScrollUntilNextLine = false;
 
         const isPlaying = Spicetify.Player.isPlaying();
-        const shouldScroll = !skipScroll && (isPlaying || forceScroll || initialScrollPending);
+        const shouldScroll = !skipScroll && !followPausedByUser && (isPlaying || forceScroll || initialScrollPending);
         if (shouldScroll && lyrics.length) {
             const scrollIdx = activeIdx >= 0 ? activeIdx : 0;
             const target = lyrics[scrollIdx];
@@ -4013,6 +4039,13 @@ import { extractQq1Lyrics, mapMoreLyricsResult } from './lib/parse.js';
                 initialScrollPending = false;
             }
         }
+    }
+
+    function isLineVisible(line, container) {
+        if (!line?.getBoundingClientRect || !container?.getBoundingClientRect) return false;
+        const box = container.getBoundingClientRect();
+        const rect = line.getBoundingClientRect();
+        return rect.bottom > box.top && rect.top < box.bottom;
     }
 
     function updatePipFontSize() {

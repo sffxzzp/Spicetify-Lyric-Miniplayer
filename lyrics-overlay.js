@@ -689,6 +689,7 @@
     let spinnerLastTime = 0;
     let initialScrollPending = false;
     let suppressLyricScrollUntilNextLine = false;
+    let followPausedByUser = false;
     let lyricsRequestId = 0;
     let lyricsAbortController = null;
     let lyricsTranslationController = null;
@@ -3186,8 +3187,15 @@
             volumeIconWrap.innerHTML = getVolumeIconSvg(prevVol);
           }
         });
+        on(lyricsContainer, "wheel", () => {
+          followPausedByUser = true;
+        });
+        on(lyricsContainer, "touchstart", () => {
+          followPausedByUser = true;
+        });
         on(lyricsContainer, "mousedown", (e) => {
           if (e.button !== 0) return;
+          followPausedByUser = true;
           lyricsDrag.active = true;
           lyricsDrag.moved = false;
           lyricsDrag.startY = e.clientY;
@@ -3212,7 +3220,10 @@
           if (lyricsDrag.moved) return;
           if (e.target.classList.contains("lyric")) {
             const time = e.target.dataset.time;
-            if (time) Spicetify.Player.seek(parseInt(time));
+            if (time) {
+              followPausedByUser = false;
+              Spicetify.Player.seek(parseInt(time));
+            }
           }
         });
         if (progressBar) {
@@ -3336,6 +3347,7 @@
       lastActiveLyricIndex = -1;
       initialScrollPending = false;
       suppressLyricScrollUntilNextLine = false;
+      followPausedByUser = false;
     }
     function updatePipContent() {
       const ui = getPipUi();
@@ -3784,11 +3796,17 @@
         }
         lastActiveLyricIndex = activeIdx;
       }
+      if (followPausedByUser) {
+        const activeEl = activeIdx >= 0 ? lyrics[activeIdx] : null;
+        if (activeEl && isLineVisible(activeEl, ui.lyricsContainer)) {
+          followPausedByUser = false;
+        }
+      }
       const followHeld = suppressLyricScrollUntilNextLine && !indexChanged && !forceScroll;
       const skipScroll = skipScrollOnce || followHeld;
       if (!skipScroll) suppressLyricScrollUntilNextLine = false;
       const isPlaying = Spicetify.Player.isPlaying();
-      const shouldScroll = !skipScroll && (isPlaying || forceScroll || initialScrollPending);
+      const shouldScroll = !skipScroll && !followPausedByUser && (isPlaying || forceScroll || initialScrollPending);
       if (shouldScroll && lyrics.length) {
         const scrollIdx = activeIdx >= 0 ? activeIdx : 0;
         const target = lyrics[scrollIdx];
@@ -3797,6 +3815,12 @@
           initialScrollPending = false;
         }
       }
+    }
+    function isLineVisible(line, container) {
+      if (!line?.getBoundingClientRect || !container?.getBoundingClientRect) return false;
+      const box = container.getBoundingClientRect();
+      const rect = line.getBoundingClientRect();
+      return rect.bottom > box.top && rect.top < box.bottom;
     }
     function updatePipFontSize() {
       const ui = getPipUi();
